@@ -27,7 +27,7 @@ def main() -> int:
     args = parser.parse_args()
 
     app = QApplication(sys.argv)
-    app.setApplicationName("OpenFortiVPN Manager")
+    app.setApplicationName("CaptiveGuard")
     app.setDesktopFileName("openfortivpn-tray")
     app.setQuitOnLastWindowClosed(False)
 

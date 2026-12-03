@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
-Name=OpenFortiVPN + WireGuard
-Comment=Gerenciador Qt na bandeja para OpenFortiVPN sem desconectar o WireGuard
+Name=CaptiveGuard
+Comment=CaptiveGuard — PyQt5 tray manager for WireGuard (Kill Switch + Captive Portal) and OpenFortiVPN
 Exec=/usr/bin/python3 /home/kleber/Development/VPN/main.py
 Icon=/home/kleber/Development/VPN/icon.svg
 Terminal=false
