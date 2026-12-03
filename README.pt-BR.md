@@ -78,9 +78,9 @@ Este projeto foi validado em um cenário real com **OpenWrt + AdGuard Home + Wir
 
 ## Capturas de Tela
 
-| Aba WireGuard e Parâmetros de Rede | Aba FortiClient / OpenFortiVPN |
-| :---: | :---: |
-| ![Aba WireGuard](docs/screenshots/wireguard-tab.jpg) | ![Aba FortiClient VPN](docs/screenshots/forticlient-tab.png) |
+| Aba WireGuard e Parâmetros de Rede | Aba FortiClient / OpenFortiVPN | Ícone na Bandeja e Menu de Contexto |
+| :---: | :---: | :---: |
+| ![Aba WireGuard](docs/screenshots/wireguard-tab.jpg) | ![Aba FortiClient VPN](docs/screenshots/forticlient-tab.png) | ![Menu da bandeja](docs/screenshots/tray-menu.jpg) |
 
 ---
 

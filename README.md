@@ -78,9 +78,9 @@ This project was battle-tested in a real-world **OpenWrt + AdGuard Home + WireGu
 
 ## Screenshots
 
-| WireGuard & Network Status | FortiClient / OpenFortiVPN Profiles |
-| :---: | :---: |
-| ![WireGuard tab](docs/screenshots/wireguard-tab.jpg) | ![FortiClient VPN tab](docs/screenshots/forticlient-tab.png) |
+| WireGuard & Network Status | FortiClient / OpenFortiVPN Profiles | System Tray & Context Menu |
+| :---: | :---: | :---: |
+| ![WireGuard tab](docs/screenshots/wireguard-tab.jpg) | ![FortiClient VPN tab](docs/screenshots/forticlient-tab.png) | ![System tray menu](docs/screenshots/tray-menu.jpg) |
 
 ---
 
