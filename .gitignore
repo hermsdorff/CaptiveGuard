@@ -1,0 +1,27 @@
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Build / packaging artifacts
+*.deb
+build/
+dist/
+
+# Sensitive WireGuard private key config (never commit)
+system/etc/wireguard/wg0.conf
+wg0.conf
+
+# Editor / OS files
+.vscode/
+.idea/
+*.swp
+*~

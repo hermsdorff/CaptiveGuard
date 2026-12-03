@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=OpenFortiVPN + WireGuard
+Comment=Gerenciador Qt na bandeja para OpenFortiVPN sem desconectar o WireGuard
+Exec=/usr/bin/python3 /home/kleber/Development/VPN/main.py
+Icon=/home/kleber/Development/VPN/icon.svg
+Terminal=false
+Categories=Network;Utility;
+StartupNotify=false

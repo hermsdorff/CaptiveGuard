@@ -1,0 +1,20 @@
+#!/bin/bash
+IFACE="$1"
+ACTION="$2"
+
+# Ignora interfaces virtuais, VPNs e containers
+case "$IFACE" in
+  lo|wg*|ppp*|fct*|ssl*|tun*|tap*|docker*|br-*|veth*|lxc*)
+    exit 0
+    ;;
+esac
+
+if [ "$ACTION" = "up" ]; then
+  # Executa em background para não travar o NetworkManager
+  /usr/local/sbin/wg0-captive-wait.sh >/dev/null 2>&1 &
+elif [ "$ACTION" = "down" ]; then
+  if [ -f /run/wg0-captive-wait.pid ]; then
+    PID=$(cat /run/wg0-captive-wait.pid 2>/dev/null || true)
+    [ -n "$PID" ] && kill "$PID" 2>/dev/null || true
+  fi
+fi

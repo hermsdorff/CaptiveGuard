@@ -1,0 +1,14 @@
+/* Permite que usuários em sessão local ativa executem apenas os auxiliares
+ * instalados como root pelo OpenFortiVPN + WireGuard Tray sem senha de admin:
+ * - /opt/openfortivpn-tray/vpn_runner.py (conexão OpenFortiVPN)
+ * - /usr/local/sbin/wg-control.sh (apenas iniciar wg0; parada manual desabilitada)
+ */
+polkit.addRule(function(action, subject) {
+    if (action.id === "org.freedesktop.policykit.exec" && subject.local && subject.active) {
+        var program = action.lookup("program");
+        if (program === "/opt/openfortivpn-tray/vpn_runner.py" ||
+            program === "/usr/local/sbin/wg-control.sh") {
+            return polkit.Result.YES;
+        }
+    }
+});
