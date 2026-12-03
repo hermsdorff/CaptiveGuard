@@ -76,6 +76,14 @@ Este projeto foi validado em um cenário real com **OpenWrt + AdGuard Home + Wir
 
 ---
 
+## Capturas de Tela
+
+| Aba WireGuard e Parâmetros de Rede | Aba FortiClient / OpenFortiVPN |
+| :---: | :---: |
+| ![Aba WireGuard](docs/screenshots/wireguard-tab.jpg) | ![Aba FortiClient VPN](docs/screenshots/forticlient-tab.png) |
+
+---
+
 ## Estrutura do Projeto
 
 - `main.py`, `ui_main.py`, `vpn_manager.py`, `vpn_runner.py`, `config_manager.py`: aplicação PyQt5 e auxiliar de execução do OpenFortiVPN.

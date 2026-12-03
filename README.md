@@ -76,6 +76,14 @@ This project was battle-tested in a real-world **OpenWrt + AdGuard Home + WireGu
 
 ---
 
+## Screenshots
+
+| WireGuard & Network Status | FortiClient / OpenFortiVPN Profiles |
+| :---: | :---: |
+| ![WireGuard tab](docs/screenshots/wireguard-tab.jpg) | ![FortiClient VPN tab](docs/screenshots/forticlient-tab.png) |
+
+---
+
 ## Project Structure
 
 - `main.py`, `ui_main.py`, `vpn_manager.py`, `vpn_runner.py`, `config_manager.py`: PyQt5 application and OpenFortiVPN runner helper.

@@ -489,10 +489,12 @@ class MainWindow(QMainWindow):
         # --- Tab 1: FortiClient VPN ---
         forti_tab = QWidget()
         forti_layout = QVBoxLayout(forti_tab)
-        forti_layout.setContentsMargins(0, 4, 0, 0)
+        forti_layout.setContentsMargins(0, 8, 0, 0)
         forti_layout.setSpacing(12)
 
         splitter = QSplitter(Qt.Horizontal)
+        splitter.setHandleWidth(14)
+        splitter.setChildrenCollapsible(False)
         forti_layout.addWidget(splitter, stretch=1)
 
         # Left pane: M3 Navigation/List card
@@ -536,7 +538,7 @@ class MainWindow(QMainWindow):
         # Right pane: stacked detail/edit + collapsible log card
         right_widget = QWidget()
         self.right_layout = QVBoxLayout(right_widget)
-        self.right_layout.setContentsMargins(0, 0, 0, 0)
+        self.right_layout.setContentsMargins(4, 0, 0, 0)
         self.right_layout.setSpacing(12)
 
         self.right_stack = QStackedWidget()
@@ -824,7 +826,7 @@ class MainWindow(QMainWindow):
         # --- Tab 2: WireGuard ---
         wg_tab = QWidget()
         wg_tab_layout = QVBoxLayout(wg_tab)
-        wg_tab_layout.setContentsMargins(0, 4, 0, 0)
+        wg_tab_layout.setContentsMargins(0, 8, 0, 0)
         wg_tab_layout.setSpacing(12)
 
         wg_actions_card = self._make_card()
