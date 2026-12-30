@@ -1,0 +1,12 @@
+# Copy to android/local.properties (gitignored) and fill in your paths and optional OpenWrt cloud config.
+sdk.dir=/home/kleber/Android/Sdk
+
+# Optional OpenWrt HTTPS JSON config server (can also be supplied via MDM Managed Configurations).
+# Recommended internal-only URL (LAN + WireGuard wg0; port 8443 stays CLOSED on WAN).
+# When cloudConfigUrl is set, the Android UI automatically locks into read-only mode.
+captiveguard.cloudConfigUrl=https://10.10.10.1:8443/cgi-bin/captiveguard-config
+captiveguard.cloudApiToken=<GENERATED_BEARER_TOKEN>
+# Leave empty if using a trusted Let's Encrypt/acme.sh cert; otherwise paste SHA-256 hex fingerprint.
+captiveguard.cloudCertSha256=
+# Optional fixed Google account override (leave empty to auto-detect device Google account).
+captiveguard.cloudAccountEmail=

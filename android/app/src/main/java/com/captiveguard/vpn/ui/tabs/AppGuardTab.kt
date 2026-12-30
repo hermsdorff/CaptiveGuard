@@ -1,0 +1,428 @@
+package com.captiveguard.vpn.ui.tabs
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.captiveguard.vpn.R
+import com.captiveguard.vpn.data.CachedAppRating
+import com.captiveguard.vpn.data.CaptiveGuardSettings
+import com.captiveguard.vpn.data.RatingStatus
+import com.captiveguard.vpn.ui.components.BooleanStatusRow
+import com.captiveguard.vpn.ui.components.KeyValueRow
+import com.captiveguard.vpn.ui.components.SectionCard
+import com.captiveguard.vpn.ui.components.SingleLineButton
+import com.captiveguard.vpn.ui.components.StatusPill
+import com.captiveguard.vpn.ui.theme.CaptiveGuardThemeTokens
+
+data class GuardPermissionsState(
+    val isDeviceOwner: Boolean,
+    val hasUsageStats: Boolean,
+    val hasAccessibility: Boolean,
+    val hasLocation: Boolean,
+    val hasNotifications: Boolean
+)
+
+@Composable
+fun AppGuardTab(
+    settings: CaptiveGuardSettings,
+    ratings: Map<String, CachedAppRating>,
+    isScanning: Boolean,
+    permissions: GuardPermissionsState,
+    isPolicyReadOnly: Boolean,
+    isAdminUnlocked: Boolean,
+    hasAdminPin: Boolean,
+    onSaveSettings: (CaptiveGuardSettings) -> Unit,
+    onScanNow: () -> Unit,
+    onOpenUsageAccessSettings: () -> Unit,
+    onOpenAccessibilitySettings: () -> Unit,
+    onRequestLocationPermission: () -> Unit,
+    onRequestNotificationPermission: () -> Unit
+) {
+    val ext = CaptiveGuardThemeTokens.colors
+    val editable = !isPolicyReadOnly && (!hasAdminPin || isAdminUnlocked)
+    var guardEnabled by remember(settings.adultAppGuardEnabled) { mutableStateOf(settings.adultAppGuardEnabled) }
+    var blockMature17 by remember(settings.blockMature17Plus) { mutableStateOf(settings.blockMature17Plus) }
+    var country by remember(settings.playStoreCountry) { mutableStateOf(settings.playStoreCountry) }
+    var language by remember(settings.playStoreLanguage) { mutableStateOf(settings.playStoreLanguage) }
+    var allowlist by remember(settings.allowlistedPackagesRaw) { mutableStateOf(settings.allowlistedPackagesRaw) }
+
+    val sortedRatings = remember(ratings) {
+        ratings.values.sortedWith(
+            compareByDescending<CachedAppRating> { it.status == RatingStatus.ADULT_18_PLUS }
+                .thenBy { it.appLabel.lowercase() }
+        )
+    }
+    val safeCount = sortedRatings.count { it.status == RatingStatus.SAFE }
+    val adultCount = sortedRatings.count { it.status == RatingStatus.ADULT_18_PLUS }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Metric tiles + Scan button
+        Card(
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, ext.cardBorder),
+            shape = RoundedCornerShape(20.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    MetricTile(
+                        label = stringResource(R.string.stat_checked),
+                        value = sortedRatings.size.toString(),
+                        bg = ext.accentContainer,
+                        fg = ext.accent,
+                        modifier = Modifier.weight(1f)
+                    )
+                    MetricTile(
+                        label = stringResource(R.string.stat_safe),
+                        value = safeCount.toString(),
+                        bg = ext.successContainer,
+                        fg = ext.success,
+                        modifier = Modifier.weight(1f)
+                    )
+                    MetricTile(
+                        label = stringResource(R.string.stat_blocked),
+                        value = adultCount.toString(),
+                        bg = ext.dangerContainer,
+                        fg = ext.danger,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Button(
+                    onClick = onScanNow,
+                    enabled = !isScanning,
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (isScanning) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    } else {
+                        Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (isScanning) stringResource(R.string.stat_scanning)
+                        else stringResource(R.string.btn_scan_now),
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        SectionCard(
+            title = stringResource(R.string.section_permissions),
+            icon = Icons.Default.VerifiedUser
+        ) {
+            PermissionRow(stringResource(R.string.perm_device_owner), permissions.isDeviceOwner, null)
+            HorizontalDivider(color = ext.dividerSoft)
+            PermissionRow(stringResource(R.string.perm_accessibility), permissions.hasAccessibility, onOpenAccessibilitySettings)
+            HorizontalDivider(color = ext.dividerSoft)
+            PermissionRow(stringResource(R.string.perm_usage_stats), permissions.hasUsageStats, onOpenUsageAccessSettings)
+            HorizontalDivider(color = ext.dividerSoft)
+            PermissionRow(stringResource(R.string.perm_location), permissions.hasLocation, onRequestLocationPermission)
+            HorizontalDivider(color = ext.dividerSoft)
+            PermissionRow(stringResource(R.string.perm_notifications), permissions.hasNotifications, onRequestNotificationPermission)
+        }
+
+        SectionCard(
+            title = stringResource(R.string.section_app_guard_settings),
+            icon = Icons.Default.Security
+        ) {
+            if (isPolicyReadOnly) {
+                Text(
+                    text = stringResource(R.string.label_managed_readonly_appguard),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ext.mutedText
+                )
+                BooleanStatusRow(stringResource(R.string.hint_adult_guard_enabled), settings.adultAppGuardEnabled)
+                HorizontalDivider(color = ext.dividerSoft)
+                BooleanStatusRow(stringResource(R.string.hint_block_mature_17), settings.blockMature17Plus)
+                HorizontalDivider(color = ext.dividerSoft)
+                KeyValueRow("Play Store", "${settings.playStoreCountry} / ${settings.playStoreLanguage}")
+                if (settings.allowlistedPackages.isNotEmpty()) {
+                    HorizontalDivider(color = ext.dividerSoft)
+                    KeyValueRow("Allowlist", settings.allowlistedPackages.joinToString(", "))
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.hint_adult_guard_enabled),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = guardEnabled,
+                        enabled = editable,
+                        onCheckedChange = { guardEnabled = it }
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.hint_block_mature_17),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = blockMature17,
+                        enabled = editable,
+                        onCheckedChange = { blockMature17 = it }
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = country == "BR",
+                        enabled = editable,
+                        onClick = { country = "BR"; language = "pt_BR" },
+                        label = { Text("BR / pt_BR", maxLines = 1) }
+                    )
+                    FilterChip(
+                        selected = country == "US",
+                        enabled = editable,
+                        onClick = { country = "US"; language = "en" },
+                        label = { Text("US / en", maxLines = 1) }
+                    )
+                    FilterChip(
+                        selected = country == "GB",
+                        enabled = editable,
+                        onClick = { country = "GB"; language = "en" },
+                        label = { Text("GB / en", maxLines = 1) }
+                    )
+                }
+                OutlinedTextField(
+                    value = allowlist,
+                    onValueChange = { allowlist = it },
+                    enabled = editable,
+                    minLines = 2,
+                    maxLines = 5,
+                    label = { Text(stringResource(R.string.hint_allowlist)) },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                SingleLineButton(
+                    text = stringResource(R.string.btn_save),
+                    icon = Icons.Default.Save,
+                    enabled = editable,
+                    onClick = {
+                        onSaveSettings(
+                            settings.copy(
+                                adultAppGuardEnabled = guardEnabled,
+                                blockMature17Plus = blockMature17,
+                                playStoreCountry = country,
+                                playStoreLanguage = language,
+                                allowlistedPackagesRaw = allowlist
+                            )
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        SectionCard(
+            title = stringResource(R.string.section_scanned_apps),
+            icon = Icons.Default.Apps
+        ) {
+            if (sortedRatings.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.label_no_apps_scanned),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ext.mutedText
+                )
+            } else {
+                sortedRatings.take(100).forEachIndexed { idx, app ->
+                    if (idx > 0) HorizontalDivider(color = ext.dividerSoft)
+                    val (bg, fg, txt) = when (app.status) {
+                        RatingStatus.ADULT_18_PLUS -> Triple(ext.dangerContainer, ext.danger, "18+")
+                        RatingStatus.SAFE -> Triple(ext.successContainer, ext.success, "OK")
+                        RatingStatus.NOT_ON_PLAY_STORE -> Triple(ext.neutralContainer, ext.onNeutralContainer, "N/A")
+                        RatingStatus.ERROR -> Triple(ext.warningContainer, ext.warning, "ERR")
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(bg),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = app.appLabel.take(1).uppercase().ifEmpty { "?" },
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = fg
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = app.appLabel,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${app.packageName} • ${app.contentRating.ifBlank { app.status.name }}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ext.mutedText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        StatusPill(txt, bg, fg)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetricTile(
+    label: String,
+    value: String,
+    bg: Color,
+    fg: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(bg)
+            .padding(vertical = 12.dp, horizontal = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.headlineSmall,
+            color = fg,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = fg.copy(alpha = 0.85f),
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun PermissionRow(
+    label: String,
+    granted: Boolean,
+    onAction: (() -> Unit)?
+) {
+    val ext = CaptiveGuardThemeTokens.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Icon(
+            imageVector = if (granted) Icons.Default.CheckCircle else Icons.Default.Warning,
+            contentDescription = null,
+            tint = if (granted) ext.success else ext.warning,
+            modifier = Modifier.size(18.dp)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.weight(1f)
+        )
+        if (!granted && onAction != null) {
+            TextButton(
+                onClick = onAction,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.btn_open_settings),
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+    }
+}

@@ -19,6 +19,14 @@ dist/
 # Sensitive WireGuard private key config (never commit)
 system/etc/wireguard/wg0.conf
 wg0.conf
+openwrt/etc/captiveguard/profiles/*.json
+
+# Android / Gradle build artifacts
+android/local.properties
+android/.gradle/
+android/build/
+android/app/build/
+*.iml
 
 # Editor / OS files
 .vscode/

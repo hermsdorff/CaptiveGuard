@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "vpn_host": "vpn.codicesistemas.com.br",
+  "wg_gw": "10.10.10.1",
+  "allow_manual_stop": false,
+  "captive_timeout_seconds": 300,
+  "trusted_ssids": [
+    "Sede CSC Oficial",
+    "Coworking Day"
+  ],
+  "adult_app_guard_enabled": true,
+  "play_store_country": "BR",
+  "play_store_language": "pt_BR",
+  "block_mature_17_plus": false,
+  "allowlisted_packages": [],
+  "disallow_safe_boot": true,
+  "disallow_modify_accounts": false,
+  "sync_interval_seconds": 900,
+  "ui_read_only": true
+}

@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "account_email": "usuario@gmail.com",
+  "vpn_host": "vpn.codicesistemas.com.br",
+  "wg_gw": "10.10.10.1",
+  "allow_manual_stop": false,
+  "captive_timeout_seconds": 300,
+  "trusted_ssids": [
+    "Sede CSC Oficial",
+    "Coworking Day"
+  ],
+  "adult_app_guard_enabled": true,
+  "play_store_country": "BR",
+  "play_store_language": "pt_BR",
+  "block_mature_17_plus": false,
+  "allowlisted_packages": [],
+  "disallow_safe_boot": true,
+  "disallow_modify_accounts": true,
+  "sync_interval_seconds": 900,
+  "ui_read_only": true,
+  "wireguard": {
+    "private_key": "<CLIENT_PRIVATE_KEY>",
+    "address": "<CLIENT_WG_IPV4>/32",
+    "dns": "10.10.10.1",
+    "mtu": 1420,
+    "peer_public_key": "<OPENWRT_WG_PUBLIC_KEY>",
+    "endpoint": "vpn.codicesistemas.com.br:51820",
+    "allowed_ips": "0.0.0.0/0, ::/0",
+    "persistent_keepalive": 25
+  }
+}

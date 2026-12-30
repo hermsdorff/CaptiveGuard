@@ -90,6 +90,8 @@ Este projeto foi validado em um cenário real com **OpenWrt + AdGuard Home + Wir
 - `install.sh`: instalador do app e dos scripts/serviços de sistema.
 - `setup-wg-admin.sh`: script pós-criação do usuário admin para aplicar instalação global, permissões e whitelist de dev no `sudoers`.
 - `system/`: arquivos instalados no sistema (`/usr/local/sbin/`, `/etc/NetworkManager/dispatcher.d/`, `/etc/systemd/system/`, `/etc/polkit-1/rules.d/`, `/etc/wireguard/`).
+- `android/`: cliente Android nativo em Kotlin + Jetpack Compose (`com.captiveguard.vpn`) com as mesmas regras de negócio da versão desktop, suporte a Device Owner (VPN Always-On, Kill Switch Lockdown e bloqueio contra desativação manual), sincronização JSON por conta Google direto do OpenWrt com interface somente leitura e monitoramento/desinstalação de apps 18+ via Google Play. Veja [android/README.md](android/README.md).
+- `openwrt/`: endpoint HTTPS JSON leve (`uhttpd` CGI) e scripts auxiliares para servir políticas e peers WireGuard por conta Google diretamente no roteador OpenWrt. Veja [openwrt/README.md](openwrt/README.md).
 - `tests/`: testes unitários (`config_manager`).
 
 ---

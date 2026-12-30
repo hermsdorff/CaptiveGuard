@@ -1,0 +1,91 @@
+# CaptiveGuard for Android
+
+Native Kotlin + Jetpack Compose Android client (`com.captiveguard.vpn`) that mirrors CaptiveGuard's desktop business rules, supports **Android Device Owner** enforcement, and blocks **18+** apps using Google Play Store content ratings.
+
+## Features
+
+1. **Desktop Business-Rule Parity (WireGuard `GoBackend`):**
+   - **Corporate network detection (`VPN_HOST`):** checks the underlying physical network (bypassing the tunnel via `Network.socketFactory` / `Network.getAllByName`) against the default gateway IPv4 or public IPv4 (`api.ipify.org` / `ifconfig.me`). When on the corporate LAN, WireGuard and the Kill Switch stay disabled.
+   - **Always-on WireGuard + Kill Switch:** automatically connects WireGuard on external networks and enforces Kill Switch (`lockdownEnabled = true` in Device Owner mode).
+   - **Captive portal grace window:** configurable timeout (`60s–3600s`, default `300s`). Keeps network access open during captive portal login or initial handshake.
+   - **Trusted Wi-Fi SSIDs:** attempts to connect first; if WireGuard fails to connect after `20s` or drops `3` consecutive times, automatically lifts the tunnel/Kill Switch until leaving the trusted SSID.
+   - **Corporate vs. flexible mode (`ALLOW_MANUAL_STOP`):** when `false` (default), manual disconnect is blocked in the UI and service.
+
+2. **Device Owner Mode (`DevicePolicyManager`):**
+   - Automatically configures **Always-On VPN** and dynamic **Lockdown Kill Switch** (whitelisting CaptiveGuard itself so physical-network probes still work during lockdown).
+   - Blocks manual VPN tampering (`DISALLOW_CONFIG_VPN`), prevents uninstall (`setUninstallBlocked`), and optionally blocks Safe Boot (`DISALLOW_SAFE_BOOT`).
+   - Auto-grants Location (for Wi-Fi SSID detection) and Notification permissions.
+   - Supports **Android Enterprise Managed Configurations** (`res/xml/app_restrictions.xml`) for MDM/QR provisioning.
+   - Works gracefully in standard (non-Device-Owner) mode with Admin PIN protection (PBKDF2-HMAC-SHA256).
+
+3. **18+ App Guard (Google Play Store Rating Enforcement):**
+   - Scans **installed apps** (on startup, every 15 minutes, or on demand).
+   - Monitors **opened/foreground apps** via `AccessibilityService` (instant) and `UsageStatsManager` (2s fallback).
+   - Monitors **installing apps** via `PackageInstaller.SessionCallback` and `ACTION_PACKAGE_ADDED`.
+   - Parses Play Store HTML using structured `application/ld+json` `SoftwareApplication.contentRating` first (falling back to `<span itemprop="contentRating">`) to avoid false positives from recommended apps.
+   - Detects regional 18+ ratings (`Classificação 18 anos`, `PEGI 18`, `Rated for 18+`, `Adults only 18+`, `USK: Ages 18+`, plus optional ESRB `Mature 17+`).
+   - Closes & silently uninstalls 18+ apps in Device Owner mode (`setPackagesSuspended` → silent `PackageInstaller.uninstall` → `setApplicationHidden` fallback for non-removable stubs), or kills background process + prompts uninstall in standard mode.
+   - Cancels active 18+ install sessions (`abandonSession`) when allowed, and queues them for immediate uninstall upon completion otherwise.
+
+## OpenWrt / CaptiveGuard Alignment
+
+This client is designed to work directly with the OpenWrt CaptiveGuard stack without modifying router-side `nftables` rules:
+
+- **DNS path:** Client WireGuard `DNS` points to the OpenWrt router (`AdGuard Home :53` → `dnsmasq-full :5353`), allowing `nftset` to populate `dns_approved_v4` / `dns_approved_v6` (`timeout 12h`) for `dns_egress_guard`.
+- **Private DNS (DoT `:853`) bypass prevention:** In Device Owner enforced mode (`ALLOW_MANUAL_STOP=0`), CaptiveGuard applies `UserManager.DISALLOW_CONFIG_PRIVATE_DNS` and sets `private_dns_mode=off` (clearing `private_dns_specifier`), preventing Android Private DNS from bypassing AdGuard Home.
+- **Configuration template:** See [wg0.conf.example](wg0.conf.example) for a secret-free template ready for import via SAF or MDM Managed Configurations.
+- **Wi-Fi ↔ mobile data handovers:** When the underlying transport/network changes while the tunnel is already UP, `CaptiveGuardMonitorService` refreshes the WireGuard peer endpoint immediately so sockets rebind to the new physical interface.
+- **Desktop business-rule parity:** Uses the exact same policy keys and semantics (`VPN_HOST`, `WG_GW`, `ALLOW_MANUAL_STOP`, `trusted-ssids.conf`, `captive-timeout.conf`).
+
+## OpenWrt Cloud JSON Config & Read-Only Mode
+
+To prevent users from tampering with settings or extracting WireGuard private keys, the Android app can fetch its full per-Google-account policy and WireGuard peer config from the lightweight HTTPS JSON endpoint running directly on the OpenWrt router ([../openwrt/README.md](../openwrt/README.md)):
+
+1. Install the endpoint on OpenWrt with `openwrt/install-openwrt-config-server.sh` and create per-account profiles with `openwrt/captiveguard-add-user.sh <email> <peer.conf>`.
+2. Supply `cloudConfigUrl`, `cloudApiToken`, optional `cloudCertSha256` (for self-signed TLS pinning), and optional `cloudAccountEmail` either via:
+   - `android/local.properties` (see [local.properties.example](local.properties.example)) at build time, **or**
+   - Android Enterprise **Managed Configurations** (`res/xml/app_restrictions.xml`) at provisioning time.
+3. The app resolves the device's Google account via `AccountManager` (or one-time **Identify Google Account** picker), syncs periodically (over LAN during initial provisioning and over the active WireGuard `wg0` tunnel when remote, keeping port `8443` closed on WAN), and **automatically switches the UI to 100% read-only mode** (hiding raw private keys, switches, import, Save, and PIN controls).
+4. Optional `disallow_modify_accounts: true` in the profile JSON locks Google account changes after the first successful sync (`DISALLOW_MODIFY_ACCOUNTS`).
+
+## Build & Test
+
+Requires Android SDK Platform 35, Build Tools 36.0.0, and JDK 17+.
+
+```bash
+cd android
+./gradlew testDebugUnitTest assembleDebug
+```
+
+Debug APK output: `android/app/build/outputs/apk/debug/app-debug.apk`.
+
+## Provisioning as Device Owner (ADB)
+
+On a freshly factory-reset device (before adding any Google accounts):
+
+```bash
+adb install android/app/build/outputs/apk/debug/app-debug.apk
+adb shell dpm set-device-owner com.captiveguard.vpn/.admin.CaptiveGuardDeviceAdminReceiver
+```
+
+## Local Validation Checklist
+
+1. **Build & unit tests:** run `cd android && ./gradlew testDebugUnitTest assembleDebug` and verify `BUILD SUCCESSFUL` and `app/build/outputs/apk/debug/app-debug.apk` exists.
+2. **ADB install & Device Owner activation:** install on a factory-reset device (no accounts) and run `adb shell dpm set-device-owner com.captiveguard.vpn/.admin.CaptiveGuardDeviceAdminReceiver`.
+3. **Verify policies & Always-On Lockdown:** run `adb shell dumpsys device_policy` and confirm:
+   - `DISALLOW_CONFIG_VPN` and `DISALLOW_CONFIG_PRIVATE_DNS` are active
+   - `private_dns_mode` is `off` (`adb shell settings get global private_dns_mode`)
+   - `setUninstallBlocked` is enabled for `com.captiveguard.vpn`
+   - Always-On VPN points to `com.captiveguard.vpn` with Lockdown toggled `true` on untrusted networks / `false` during captive portal grace, corporate LAN bypass, or trusted SSID fallback
+4. **Network & OpenWrt DNS flow:**
+   - Test Wi-Fi ↔ 4G/5G handover (verify WireGuard endpoint refresh & reconnection in **Admin → Event Log**)
+   - Test corporate LAN bypass (`VPN_HOST` match keeps tunnel disabled)
+   - Test trusted SSID fallback (`20s` connect failure or `3` drops)
+   - Confirm DNS queries from the phone hit OpenWrt `AdGuard Home (:53) → dnsmasq-full (:5353)` and populate `dns_approved_v4` / `dns_approved_v6`
+5. **18+ App Guard:** test installed-app scan, opening an 18+ app (closed + uninstalled/hidden), and active 18+ install cancellation or immediate post-install removal.
+
+## Notes
+
+- **Accessibility & Usage Access:** On non-managed devices, enable both under **18+ Guard → Permissions** for instant foreground app detection.
+- **Enterprise MDM / Managed Configs:** Supported keys are defined in `app/src/main/res/xml/app_restrictions.xml` (`wg_config`, `vpn_host`, `wg_gw`, `allow_manual_stop`, `captive_timeout_seconds`, `trusted_ssids`, `adult_app_guard_enabled`, `play_store_country`, `play_store_language`, `block_mature_17_plus`).
+- **Play Store 429 / Non-Play Apps:** Play Store lookups are rate-limited and cached (`SAFE`: 7 days, `NOT_ON_PLAY_STORE`: 24h). Apps not listed on Google Play are logged as `N/A` and not removed automatically.

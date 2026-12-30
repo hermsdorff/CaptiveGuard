@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<restrictions xmlns:android="http://schemas.android.com/apk/res/android">
+    <restriction
+        android:key="wg_config"
+        android:title="WireGuard Config (wg0.conf)"
+        android:restrictionType="string" />
+    <restriction
+        android:key="vpn_host"
+        android:title="Corporate VPN Host (VPN_HOST)"
+        android:restrictionType="string" />
+    <restriction
+        android:key="wg_gw"
+        android:title="WireGuard Gateway IP (WG_GW)"
+        android:restrictionType="string" />
+    <restriction
+        android:key="allow_manual_stop"
+        android:title="Allow Manual Stop (ALLOW_MANUAL_STOP)"
+        android:defaultValue="false"
+        android:restrictionType="bool" />
+    <restriction
+        android:key="captive_timeout_seconds"
+        android:title="Captive Portal Timeout (seconds)"
+        android:defaultValue="300"
+        android:restrictionType="integer" />
+    <restriction
+        android:key="trusted_ssids"
+        android:title="Trusted SSIDs (one per line)"
+        android:restrictionType="string" />
+    <restriction
+        android:key="adult_app_guard_enabled"
+        android:title="Enable 18+ App Guard"
+        android:defaultValue="true"
+        android:restrictionType="bool" />
+    <restriction
+        android:key="play_store_country"
+        android:title="Play Store Country (gl)"
+        android:defaultValue="BR"
+        android:restrictionType="string" />
+    <restriction
+        android:key="play_store_language"
+        android:title="Play Store Language (hl)"
+        android:defaultValue="pt_BR"
+        android:restrictionType="string" />
+    <restriction
+        android:key="block_mature_17_plus"
+        android:title="Block Mature 17+"
+        android:defaultValue="false"
+        android:restrictionType="bool" />
+    <restriction
+        android:key="cloud_config_url"
+        android:title="OpenWrt Cloud Config URL"
+        android:restrictionType="string" />
+    <restriction
+        android:key="cloud_api_token"
+        android:title="OpenWrt Cloud API Bearer Token"
+        android:restrictionType="string" />
+    <restriction
+        android:key="cloud_cert_sha256"
+        android:title="OpenWrt TLS Certificate SHA-256 Fingerprint"
+        android:restrictionType="string" />
+    <restriction
+        android:key="cloud_account_email"
+        android:title="Override Google Account Email"
+        android:restrictionType="string" />
+    <restriction
+        android:key="ui_read_only"
+        android:title="Lock UI to Read-Only Mode"
+        android:defaultValue="true"
+        android:restrictionType="bool" />
+    <restriction
+        android:key="disallow_modify_accounts"
+        android:title="Disallow Modifying Google Accounts (after sync)"
+        android:defaultValue="false"
+        android:restrictionType="bool" />
+</restrictions>

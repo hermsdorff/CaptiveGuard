@@ -1,0 +1,175 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CaptiveGuard</string>
+    <string name="device_admin_desc">Gerencia a VPN WireGuard Always-On, impede desativação manual e remove aplicativos 18+.</string>
+    <string name="accessibility_service_label">CaptiveGuard Proteção 18+</string>
+    <string name="accessibility_service_desc">Detecta quando aplicativos são abertos para consultar a classificação 18+ na Google Play e fechar/desinstalar apps bloqueados.</string>
+
+    <string name="channel_vpn_status_name">Status da VPN e Proteção</string>
+    <string name="channel_vpn_status_desc">Notificação persistente do monitor WireGuard e da proteção contra apps 18+.</string>
+    <string name="channel_security_alerts_name">Alertas de Segurança</string>
+    <string name="channel_security_alerts_desc">Alertas quando aplicativos ou instalações 18+ são bloqueados ou removidos.</string>
+
+    <string name="notif_initializing">Inicializando CaptiveGuard…</string>
+    <string name="notif_state_no_network">Sem rede conectada</string>
+    <string name="notif_state_corporate">Rede da empresa — VPN pausada</string>
+    <string name="notif_state_captive_grace">Aguardando VPN / portal cativo (%1$ds / %2$ds)</string>
+    <string name="notif_state_connected">WireGuard conectado • Kill Switch ativo</string>
+    <string name="notif_state_trusted_fallback">Wi-Fi confiável (fallback) — VPN pausada</string>
+    <string name="notif_state_manual_stop">WireGuard parado manualmente</string>
+    <string name="notif_state_killswitch">Kill Switch ativo • Reconectando VPN</string>
+
+    <string name="notif_adult_install_cancelled_title">Instalação 18+ cancelada</string>
+    <string name="notif_adult_install_cancelled_body">Instalação bloqueada de %1$s (%2$s).</string>
+    <string name="notif_adult_install_queued_title">App 18+ marcado para remoção</string>
+    <string name="notif_adult_install_queued_body">%1$s (%2$s) será desinstalado assim que a instalação concluir.</string>
+    <string name="notif_adult_blocked_title">App 18+ bloqueado</string>
+    <string name="notif_adult_blocked_prompt_body">%1$s (%2$s) tem classificação 18+. Confirme a desinstalação.</string>
+    <string name="notif_adult_uninstalled_title">App 18+ desinstalado</string>
+    <string name="notif_adult_uninstalled_body">%1$s (%2$s) foi fechado e removido automaticamente.</string>
+    <string name="notif_adult_hidden_title">App 18+ desativado</string>
+    <string name="notif_adult_hidden_body">%1$s (%2$s) não pôde ser desinstalado e foi ocultado pelo Device Owner.</string>
+
+    <string name="tab_status">Status</string>
+    <string name="tab_config">Config</string>
+    <string name="tab_app_guard">Apps 18+</string>
+    <string name="tab_device_owner">Admin</string>
+
+    <string name="btn_connect">Conectar</string>
+    <string name="btn_disconnect">Desconectar</string>
+    <string name="btn_save">Salvar</string>
+    <string name="btn_cancel">Cancelar</string>
+    <string name="btn_unlock">Desbloquear</string>
+    <string name="btn_lock">Bloquear</string>
+    <string name="btn_import_conf">Importar .conf</string>
+    <string name="btn_add_current_ssid">Adicionar SSID atual</string>
+    <string name="btn_scan_now">Verificar apps instalados</string>
+    <string name="btn_reapply_policies">Reaplicar Políticas</string>
+    <string name="btn_copy">Copiar</string>
+    <string name="btn_open_settings">Ativar</string>
+    <string name="btn_clear_logs">Limpar</string>
+    <string name="btn_set_pin">Definir PIN Admin</string>
+    <string name="btn_remove_pin">Remover PIN</string>
+
+    <string name="badge_wg_active">WireGuard: Ativo</string>
+    <string name="badge_wg_inactive">WireGuard: Inativo</string>
+    <string name="badge_do_active">Device Owner: Ativo</string>
+    <string name="badge_do_inactive">Device Owner: Inativo</string>
+    <string name="badge_corp">Rede da Empresa</string>
+    <string name="badge_trusted">SSID Confiável</string>
+    <string name="badge_untrusted">Rede Não Confiável</string>
+    <string name="badge_killswitch">Kill Switch ATIVO</string>
+
+    <string name="label_state">Estado da Política</string>
+    <string name="label_ssid">SSID Atual</string>
+    <string name="label_transport">Transporte</string>
+    <string name="label_trust">Confiança da Rede</string>
+    <string name="label_local_ip">IPv4 Local</string>
+    <string name="label_gateway">Gateway Padrão</string>
+    <string name="label_public_ip">IPv4 Público</string>
+    <string name="label_wg_ip">IP WireGuard</string>
+    <string name="label_wg_dns">DNS WireGuard</string>
+    <string name="label_handshake">Último Handshake</string>
+    <string name="label_no_wifi">Sem Wi-Fi</string>
+    <string name="label_never">Nunca</string>
+    <string name="label_manual_locked">Parada manual bloqueada por política (ALLOW_MANUAL_STOP=0)</string>
+    <string name="label_captive_banner">Aguardando WireGuard / login em portal cativo (%1$ds / %2$ds)</string>
+    <string name="label_no_wg_config">Nenhuma configuração WireGuard salva. Abra a aba Config e importe ou cole seu wg0.conf.</string>
+
+    <string name="section_network_params">Parâmetros de Rede e WireGuard</string>
+    <string name="section_wg_config">Túnel WireGuard</string>
+    <string name="section_business_rules">Regras de Rede e Política</string>
+    <string name="section_trusted_ssids">SSIDs Wi-Fi Confiáveis</string>
+    <string name="section_admin_lock">Proteção de Administrador</string>
+    <string name="section_app_guard_settings">Configurações da Proteção 18+</string>
+    <string name="section_permissions">Permissões e Serviços</string>
+    <string name="section_scanned_apps">Aplicativos Verificados</string>
+    <string name="section_device_owner">Device Owner</string>
+    <string name="section_provisioning">Provisionamento de Device Owner</string>
+    <string name="section_event_log">Log de Eventos</string>
+
+    <string name="hint_vpn_host">VPN_HOST (hostname ou IP da rede da empresa)</string>
+    <string name="hint_wg_gw">WG_GW (IP opcional do túnel para ping)</string>
+    <string name="hint_trusted_ssids">Um SSID por linha (# para comentários)</string>
+    <string name="hint_allowlist">Pacotes liberados / exceções (um por linha)</string>
+    <string name="hint_allow_manual_stop">Permitir parada manual (ALLOW_MANUAL_STOP=1)</string>
+    <string name="hint_disallow_safe_boot">Bloquear Modo de Segurança (Device Owner)</string>
+    <string name="hint_captive_timeout">Tempo de portal cativo: %1$d min</string>
+    <string name="hint_adult_guard_enabled">Ativar monitoramento e remoção de apps 18+</string>
+    <string name="hint_block_mature_17">Também bloquear classificação ESRB Mature 17+</string>
+    <string name="hint_pin_locked">Configurações bloqueadas. Desbloqueie com o PIN Admin.</string>
+    <string name="hint_pin_unlocked">Configurações desbloqueadas para edição.</string>
+    <string name="hint_no_pin">Nenhum PIN Admin configurado. Defina um na aba Admin para bloquear edições.</string>
+    <string name="hint_managed_config">Algumas configurações são gerenciadas por restrições MDM.</string>
+    <string name="hint_provisioning_note">Execute o comando abaixo via ADB em um aparelho recém-resetado (sem contas adicionadas) ou use provisionamento via QR.</string>
+    <string name="hint_config_valid">Configuração WireGuard válida</string>
+    <string name="hint_config_invalid">Configuração inválida: %1$s</string>
+    <string name="hint_config_saved">Configurações salvas</string>
+    <string name="hint_config_imported_saved">Configuração WireGuard importada e salva</string>
+    <string name="hint_pin_saved">PIN Admin atualizado</string>
+    <string name="hint_pin_removed">PIN Admin removido</string>
+    <string name="hint_pin_wrong">PIN Admin incorreto</string>
+    <string name="hint_pin_too_short">O PIN deve ter pelo menos 4 caracteres</string>
+    <string name="hint_copied">Copiado para a área de transferência</string>
+
+    <string name="perm_device_owner">Device Owner (desinstalação silenciosa e bloqueio)</string>
+    <string name="perm_usage_stats">Acesso de Uso (detecção em primeiro plano)</string>
+    <string name="perm_accessibility">Acessibilidade (detecção instantânea de app aberto)</string>
+    <string name="perm_location">Localização (leitura do SSID Wi-Fi)</string>
+    <string name="perm_notifications">Notificações</string>
+
+    <string name="stat_checked">Verificados</string>
+    <string name="stat_safe">Seguros</string>
+    <string name="stat_blocked">18+</string>
+    <string name="stat_scanning">Verificando…</string>
+
+    <string name="do_always_on">VPN Always-On</string>
+    <string name="do_lockdown">Kill Switch Lockdown</string>
+    <string name="do_disallow_config_vpn">DISALLOW_CONFIG_VPN</string>
+    <string name="do_disallow_private_dns">DISALLOW_CONFIG_PRIVATE_DNS</string>
+    <string name="do_private_dns_off">DNS Privado (DoT) Desativado</string>
+    <string name="do_uninstall_blocked">Desinstalação Bloqueada</string>
+    <string name="do_safe_boot">DISALLOW_SAFE_BOOT</string>
+    <string name="do_disallow_modify_accounts">DISALLOW_MODIFY_ACCOUNTS</string>
+
+    <string name="section_cloud_sync">Política na Nuvem e Conta Google</string>
+    <string name="label_google_account">Conta Google</string>
+    <string name="label_account_not_set">Não identificada</string>
+    <string name="label_last_sync">Última Sincronização</string>
+    <string name="label_sync_status">Status da Sincronização</string>
+    <string name="label_readonly_banner">Política gerenciada em modo somente leitura. As configurações e chaves VPN são controladas centralmente e não podem ser alteradas neste aparelho.</string>
+    <string name="label_wg_endpoint">Endpoint WireGuard</string>
+    <string name="label_wg_configured">Configurado (oculto por segurança)</string>
+    <string name="btn_identify_account">Identificar Conta Google</string>
+    <string name="btn_sync_now">Sincronizar agora</string>
+    <string name="hint_syncing">Sincronizando…</string>
+    <string name="label_managed_readonly_appguard">As regras de proteção 18+ são gerenciadas centralmente e não podem ser alteradas neste aparelho.</string>
+
+    <string name="dialog_pin_title">Digite o PIN Admin</string>
+    <string name="dialog_pin_label">PIN</string>
+
+    <string name="state_connected_title">Protegido via WireGuard</string>
+    <string name="state_corporate_title">Rede da Empresa</string>
+    <string name="state_captive_title">Aguardando Handshake</string>
+    <string name="state_trusted_fallback_title">Fallback Wi-Fi Confiável</string>
+    <string name="state_manual_stop_title">VPN Desconectada</string>
+    <string name="state_killswitch_title">Tráfego Bloqueado</string>
+    <string name="state_no_network_title">Sem Rede</string>
+
+    <string name="status_active">Ativo</string>
+    <string name="status_inactive">Inativo</string>
+    <string name="status_enabled">Ativado</string>
+    <string name="status_disabled">Desativado</string>
+    <string name="status_locked">Bloqueado</string>
+    <string name="status_on">ON</string>
+    <string name="status_off">OFF</string>
+    <string name="pill_vpn_on">VPN ON</string>
+    <string name="pill_vpn_off">VPN OFF</string>
+    <string name="pill_lan">LAN</string>
+    <string name="label_protected_by_policy">Protegido por política</string>
+    <string name="label_no_logs">Nenhum evento registrado ainda.</string>
+    <string name="label_no_apps_scanned">Nenhum app verificado ainda. Toque no botão acima para iniciar.</string>
+    <string name="filter_all">Todos</string>
+    <string name="label_sync_short">Sincronizar</string>
+    <string name="label_pick_account">Selecionar Conta</string>
+</resources>

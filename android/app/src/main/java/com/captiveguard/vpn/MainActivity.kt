@@ -1,0 +1,212 @@
+package com.captiveguard.vpn
+
+import android.Manifest
+import android.accounts.AccountManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.VpnService
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.text.TextUtils
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import com.captiveguard.vpn.appguard.CaptiveGuardAccessibilityService
+import com.captiveguard.vpn.appguard.UsageStatsForegroundPoller
+import com.captiveguard.vpn.service.CaptiveGuardMonitorService
+import com.captiveguard.vpn.ui.CaptiveGuardScreen
+import com.captiveguard.vpn.ui.tabs.GuardPermissionsState
+import com.captiveguard.vpn.ui.theme.CaptiveGuardTheme
+
+class MainActivity : ComponentActivity() {
+
+    private lateinit var app: CaptiveGuardApp
+    private var hasAdminPinState by mutableStateOf(false)
+    private var permissionsState by mutableStateOf(
+        GuardPermissionsState(false, false, false, false, false)
+    )
+
+    private val vpnPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == RESULT_OK) {
+            CaptiveGuardMonitorService.start(this, CaptiveGuardMonitorService.ACTION_MANUAL_CONNECT)
+        }
+    }
+
+    private val accountPickerLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == RESULT_OK) {
+            val email = result.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)
+                ?.trim()
+                ?.lowercase()
+                .orEmpty()
+            if (email.isNotEmpty()) {
+                app.settingsRepository.setSelectedGoogleAccount(email)
+                CaptiveGuardMonitorService.start(this, CaptiveGuardMonitorService.ACTION_SYNC_CLOUD_CONFIG)
+            }
+        }
+    }
+
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        refreshPermissions()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        app = applicationContext as CaptiveGuardApp
+        hasAdminPinState = app.settingsRepository.hasAdminPin()
+        refreshPermissions()
+        CaptiveGuardMonitorService.start(this)
+
+        setContent {
+            CaptiveGuardTheme {
+                val settings by app.settingsRepository.settings.collectAsState()
+                val status by app.runtimeStatusHolder.status.collectAsState()
+                val ratings by app.ratingCacheRepository.entries.collectAsState()
+                val logs by app.eventLogStore.entries.collectAsState()
+
+                CaptiveGuardScreen(
+                    settings = settings,
+                    status = status,
+                    ratings = ratings,
+                    logs = logs,
+                    permissions = permissionsState,
+                    hasAdminPin = hasAdminPinState,
+                    hasManagedRestrictions = app.settingsRepository.hasManagedRestrictions(),
+                    adbCommand = app.deviceOwnerController.getProvisioningAdbCommand(),
+                    validateConfig = { raw -> app.wireGuardTunnelController.validateConfig(raw).map { } },
+                    verifyAdminPin = { pin -> app.settingsRepository.verifyAdminPin(pin) },
+                    onSetAdminPin = { pin ->
+                        app.settingsRepository.setAdminPin(pin)
+                        hasAdminPinState = app.settingsRepository.hasAdminPin()
+                    },
+                    onRemoveAdminPin = {
+                        app.settingsRepository.clearAdminPin()
+                        hasAdminPinState = app.settingsRepository.hasAdminPin()
+                    },
+                    onSaveSettings = { updated ->
+                        val saved = app.settingsRepository.updateSettings { updated }
+                        if (app.deviceOwnerController.isDeviceOwner()) {
+                            app.deviceOwnerController.applyBaselinePolicies(
+                                saved,
+                                hasSyncedAccount = app.settingsRepository.hasSyncedCloudConfig()
+                            )
+                        }
+                    },
+                    onConnectClick = { requestVpnAndConnect() },
+                    onDisconnectClick = {
+                        CaptiveGuardMonitorService.start(this, CaptiveGuardMonitorService.ACTION_MANUAL_DISCONNECT)
+                    },
+                    onIdentifyAccountClick = {
+                        runCatching {
+                            accountPickerLauncher.launch(app.googleAccountResolver.createChooseGoogleAccountIntent())
+                        }
+                    },
+                    onSyncCloudClick = {
+                        CaptiveGuardMonitorService.start(this, CaptiveGuardMonitorService.ACTION_SYNC_CLOUD_CONFIG)
+                    },
+                    onScanNow = {
+                        CaptiveGuardMonitorService.start(this, CaptiveGuardMonitorService.ACTION_SCAN_APPS_NOW)
+                    },
+                    onReapplyPolicies = {
+                        CaptiveGuardMonitorService.start(this, CaptiveGuardMonitorService.ACTION_REAPPLY_POLICIES)
+                    },
+                    onClearLogs = { app.eventLogStore.clear() },
+                    onOpenUsageAccessSettings = {
+                        runCatching { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
+                    },
+                    onOpenAccessibilitySettings = {
+                        runCatching { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                    },
+                    onRequestLocationPermission = {
+                        permissionLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            )
+                        )
+                    },
+                    onRequestNotificationPermission = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            permissionLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        app.settingsRepository.reload()
+        hasAdminPinState = app.settingsRepository.hasAdminPin()
+        refreshPermissions()
+    }
+
+    private fun requestVpnAndConnect() {
+        if (app.deviceOwnerController.isDeviceOwner()) {
+            CaptiveGuardMonitorService.start(this, CaptiveGuardMonitorService.ACTION_MANUAL_CONNECT)
+            return
+        }
+        val prepIntent = VpnService.prepare(this)
+        if (prepIntent != null) {
+            vpnPermissionLauncher.launch(prepIntent)
+        } else {
+            CaptiveGuardMonitorService.start(this, CaptiveGuardMonitorService.ACTION_MANUAL_CONNECT)
+        }
+    }
+
+    private fun refreshPermissions() {
+        val locationGranted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val notificationsGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+        permissionsState = GuardPermissionsState(
+            isDeviceOwner = app.deviceOwnerController.isDeviceOwner(),
+            hasUsageStats = UsageStatsForegroundPoller.hasUsageStatsPermission(this),
+            hasAccessibility = isAccessibilityServiceEnabled(),
+            hasLocation = locationGranted,
+            hasNotifications = notificationsGranted
+        )
+    }
+
+    private fun isAccessibilityServiceEnabled(): Boolean {
+        return try {
+            val expected = "${packageName}/${CaptiveGuardAccessibilityService::class.java.name}"
+            val enabled = Settings.Secure.getString(
+                contentResolver,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            ) ?: return false
+            val splitter = TextUtils.SimpleStringSplitter(':')
+            splitter.setString(enabled)
+            while (splitter.hasNext()) {
+                if (splitter.next().equals(expected, ignoreCase = true)) {
+                    return true
+                }
+            }
+            false
+        } catch (_: Exception) {
+            false
+        }
+    }
+}

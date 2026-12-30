@@ -90,6 +90,8 @@ This project was battle-tested in a real-world **OpenWrt + AdGuard Home + WireGu
 - `install.sh`: installer for the app, desktop entries, and system scripts/services.
 - `setup-wg-admin.sh`: optional post-setup script for dedicated admin (`wgadmin`) and developer `sudoers` whitelist.
 - `system/`: system files installed under `/usr/local/sbin/`, `/etc/NetworkManager/dispatcher.d/`, `/etc/systemd/system/`, `/etc/polkit-1/rules.d/`, and `/etc/wireguard/`.
+- `android/`: native Kotlin + Jetpack Compose Android client (`com.captiveguard.vpn`) with desktop business-rule parity, Device Owner support (Always-On VPN + Lockdown Kill Switch + anti-bypass), OpenWrt cloud JSON sync by Google account with read-only UI mode, and Google Play 18+ app blocking/removal. See [android/README.md](android/README.md).
+- `openwrt/`: lightweight `uhttpd` CGI HTTPS JSON endpoint and helper scripts to serve per-Google-account policies and WireGuard peer configs directly from the OpenWrt router. See [openwrt/README.md](openwrt/README.md).
 - `tests/`: unit tests (`config_manager`).
 
 ---

@@ -1,0 +1,108 @@
+#!/bin/sh
+# CaptiveGuard per-account JSON config CGI endpoint for OpenWrt uhttpd.
+# Install path: /www/captiveguard/cgi-bin/captiveguard-config (chmod +x)
+#
+# Environment:
+#   CAPTIVEGUARD_BASE_DIR (optional, default: /etc/captiveguard)
+
+BASE_DIR="${CAPTIVEGUARD_BASE_DIR:-/etc/captiveguard}"
+TOKEN_FILE="$BASE_DIR/api-token"
+PROFILES_DIR="$BASE_DIR/profiles"
+
+respond_json() {
+    status="$1"
+    body="$2"
+    printf 'Status: %s\r\n' "$status"
+    printf 'Content-Type: application/json; charset=utf-8\r\n'
+    printf 'Cache-Control: no-store\r\n'
+    printf '\r\n'
+    printf '%s\n' "$body"
+    exit 0
+}
+
+# 1. Authenticate Bearer token
+if [ ! -r "$TOKEN_FILE" ]; then
+    respond_json "500 Internal Server Error" '{"error":"server_not_configured"}'
+fi
+EXPECTED_TOKEN="$(tr -d '\r\n' < "$TOKEN_FILE")"
+if [ -z "$EXPECTED_TOKEN" ]; then
+    respond_json "500 Internal Server Error" '{"error":"server_not_configured"}'
+fi
+
+PROVIDED_TOKEN=""
+case "${HTTP_AUTHORIZATION:-}" in
+    "Bearer "*) PROVIDED_TOKEN="${HTTP_AUTHORIZATION#Bearer }" ;;
+    "bearer "*) PROVIDED_TOKEN="${HTTP_AUTHORIZATION#bearer }" ;;
+esac
+
+if [ -z "$PROVIDED_TOKEN" ] || [ "$PROVIDED_TOKEN" != "$EXPECTED_TOKEN" ]; then
+    respond_json "401 Unauthorized" '{"error":"unauthorized"}'
+fi
+
+# 2. Extract Google account email from query string (?email=...) or header
+urldecode() {
+    decoded="$(printf '%s' "$1" | sed 's/+/ /g; s/%\([0-9A-Fa-f][0-9A-Fa-f]\)/\\x\1/g')"
+    printf '%b' "$decoded"
+}
+
+RAW_EMAIL=""
+if [ -n "${QUERY_STRING:-}" ]; then
+    OLD_IFS="$IFS"
+    IFS='&'
+    for pair in $QUERY_STRING; do
+        case "$pair" in
+            email=*)
+                RAW_EMAIL="$(urldecode "${pair#email=}")"
+                break
+                ;;
+        esac
+    done
+    IFS="$OLD_IFS"
+fi
+
+if [ -z "$RAW_EMAIL" ] && [ -n "${HTTP_X_CAPTIVEGUARD_ACCOUNT:-}" ]; then
+    RAW_EMAIL="$HTTP_X_CAPTIVEGUARD_ACCOUNT"
+fi
+
+EMAIL="$(printf '%s' "$RAW_EMAIL" | tr 'A-Z' 'a-z' | tr -d '\r\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+
+# 3. Strict email validation (blocks path traversal and invalid characters)
+if ! printf '%s\n' "$EMAIL" | grep -Eq '^[a-z0-9._+-]+@[a-z0-9.-]+\.[a-z]{2,}$'; then
+    respond_json "400 Bad Request" '{"error":"invalid_email"}'
+fi
+
+# 4. Resolve per-user profile JSON (optional fallback to default.json)
+PROFILE_PATH="$PROFILES_DIR/${EMAIL}.json"
+if [ ! -f "$PROFILE_PATH" ]; then
+    if [ -f "$PROFILES_DIR/default.json" ]; then
+        PROFILE_PATH="$PROFILES_DIR/default.json"
+    else
+        respond_json "404 Not Found" '{"error":"profile_not_found"}'
+    fi
+fi
+
+# 5. Compute ETag and support conditional 304 Not Modified
+if command -v sha256sum >/dev/null 2>&1; then
+    HASH="$(sha256sum "$PROFILE_PATH" | awk '{print $1}')"
+elif command -v md5sum >/dev/null 2>&1; then
+    HASH="$(md5sum "$PROFILE_PATH" | awk '{print $1}')"
+else
+    HASH="$(wc -c < "$PROFILE_PATH" | tr -d '[:space:]')"
+fi
+ETAG="\"$HASH\""
+
+IF_NONE_MATCH="${HTTP_IF_NONE_MATCH:-}"
+if [ -n "$IF_NONE_MATCH" ] && { [ "$IF_NONE_MATCH" = "$ETAG" ] || [ "$IF_NONE_MATCH" = "$HASH" ]; }; then
+    printf 'Status: 304 Not Modified\r\n'
+    printf 'ETag: %s\r\n' "$ETAG"
+    printf 'Cache-Control: no-store\r\n'
+    printf '\r\n'
+    exit 0
+fi
+
+printf 'Status: 200 OK\r\n'
+printf 'Content-Type: application/json; charset=utf-8\r\n'
+printf 'Cache-Control: no-store\r\n'
+printf 'ETag: %s\r\n' "$ETAG"
+printf '\r\n'
+cat "$PROFILE_PATH"

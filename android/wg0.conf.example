@@ -1,0 +1,26 @@
+# CaptiveGuard Android WireGuard Configuration Template
+#
+# Copy this file outside the repo (or import directly via SAF / MDM Managed Configs)
+# and replace all <PLACEHOLDER> values with real keys and addresses.
+# NEVER commit a populated wg0.conf with private keys.
+#
+# OpenWrt / CaptiveGuard DNS Flow:
+#   Client (WireGuard DNS) -> OpenWrt AdGuard Home (:53) -> dnsmasq-full (:5353)
+#   -> nftset populates dns_approved_v4 / dns_approved_v6 (timeout 12h)
+#   -> nftables dns_egress_guard allows traffic only to approved IPs.
+#
+# When Device Owner is active in enforced mode (ALLOW_MANUAL_STOP=0), CaptiveGuard sets
+# DISALLOW_CONFIG_PRIVATE_DNS and private_dns_mode=off so Android Private DNS (DoT :853)
+# cannot bypass AdGuard Home.
+
+[Interface]
+PrivateKey = <CLIENT_PRIVATE_KEY>
+Address = <CLIENT_WG_IPV4>/32
+DNS = <OPENWRT_ADGUARD_IP>
+
+[Peer]
+PublicKey = <OPENWRT_WG_PUBLIC_KEY>
+PresharedKey = <OPTIONAL_PRESHARED_KEY>
+Endpoint = <ROUTER_PUBLIC_HOST_OR_IP>:51820
+AllowedIPs = 0.0.0.0/0, ::/0
+PersistentKeepalive = 25
