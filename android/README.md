@@ -69,6 +69,29 @@ cd android
 
 Release APK output: `android/app/build/outputs/apk/release/app-release.apk`.
 
+## Provisioning as Device Owner (QR Code — Recommended)
+
+CaptiveGuard implements the official Android Enterprise Fully Managed Device provisioning flow (`android.app.action.GET_PROVISIONING_MODE` returning `PROVISIONING_MODE_FULLY_MANAGED_DEVICE` and `android.app.action.ADMIN_POLICY_COMPLIANCE`), without declaring `MANAGE_DEVICE_ADMINS` and without requiring Developer Options or USB Debugging.
+
+1. Build the signed release APK (`./gradlew testReleaseUnitTest assembleRelease`) and host `android/app/build/outputs/apk/release/app-release.apk` at a direct **HTTPS** URL accessible during initial device setup.
+2. Generate the provisioning payload and QR images (package checksum by default, or `--checksum-type signature` for certificate checksum):
+
+   ```bash
+   python3 android/scripts/generate_provisioning_qr.py \
+     --apk android/app/build/outputs/apk/release/app-release.apk \
+     --url https://example.com/captiveguard/app-release.apk
+   ```
+
+   Outputs are written to `android/build/provisioning/` (gitignored): `provisioning-qr.json`, `provisioning-qr.svg`, and `provisioning-qr.png`.
+   - Never embed WireGuard private keys, API tokens, or long-lived secrets in the QR payload — the script and the app's `ProvisioningExtrasParser` explicitly reject forbidden secret keys.
+   - Only optional non-secret defaults (`--vpn-host`, `--wg-gw`, `--trusted-ssid`, `--captive-timeout`, `--allow-manual-stop`) are accepted as admin extras.
+   - If setup Wi-Fi is needed, use a temporary/guest network (`--wifi-ssid`, `--wifi-password-stdin`).
+3. On a new or freshly factory-reset device:
+   - Tap the welcome screen **6 times** to open the built-in QR code scanner.
+   - Scan `provisioning-qr.svg` / `provisioning-qr.png` (do **not** enable Developer Options or USB Debugging).
+   - Finish setup: Android invokes `ProvisioningModeActivity` (`Fully Managed Device`) and `AdminPolicyComplianceActivity`, which applies baseline policies with Kill Switch and `DISALLOW_MODIFY_ACCOUNTS` **unlocked** until a WireGuard config and first cloud sync succeed, and keeps Accessibility **disabled by default** for banking compatibility.
+   - After setup completes, add the personal Google account; CaptiveGuard retries OpenWrt cloud sync every 30s until the first successful sync completes, then switches to the configured interval (`900s` default).
+
 ## Provisioning as Device Owner (ADB)
 
 On a freshly factory-reset device (before adding any Google accounts):

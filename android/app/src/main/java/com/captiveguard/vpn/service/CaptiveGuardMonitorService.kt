@@ -17,6 +17,7 @@ import androidx.lifecycle.lifecycleScope
 import com.captiveguard.vpn.CaptiveGuardApp
 import com.captiveguard.vpn.MainActivity
 import com.captiveguard.vpn.R
+import com.captiveguard.vpn.admin.ProvisioningPolicyResolver
 import com.captiveguard.vpn.appguard.PackageInstallMonitor
 import com.captiveguard.vpn.appguard.UsageStatsForegroundPoller
 import com.captiveguard.vpn.cloud.CloudSyncResult
@@ -262,8 +263,12 @@ class CaptiveGuardMonitorService : LifecycleService() {
             }
         }
 
-        // Synchronize Device Owner Always-On VPN lockdown state
-        app.deviceOwnerController.syncAlwaysOnVpn(lockdownEnabled = decision.shouldKillSwitchBeActive)
+        // Synchronize Device Owner Always-On VPN lockdown state (never lock down before WireGuard config exists).
+        val effectiveKillSwitch = ProvisioningPolicyResolver.shouldEnforceKillSwitch(
+            hasWireGuardConfig = hasConfig,
+            policyWantsKillSwitch = decision.shouldKillSwitchBeActive
+        )
+        app.deviceOwnerController.syncAlwaysOnVpn(lockdownEnabled = effectiveKillSwitch)
 
         // Log state transitions
         if (decision.state != lastPolicyState) {
@@ -280,7 +285,7 @@ class CaptiveGuardMonitorService : LifecycleService() {
                 policyState = decision.state,
                 vpnConnected = decision.state == VpnPolicyState.CONNECTED,
                 vpnTunnelUp = summary.isUp,
-                killSwitchActive = decision.shouldKillSwitchBeActive,
+                killSwitchActive = effectiveKillSwitch,
                 captiveElapsedSeconds = decision.captiveElapsedSeconds,
                 captiveTimeoutSeconds = settings.clampedCaptiveTimeoutSeconds,
                 isOnCorporateNetwork = decision.isCorporateNetwork,
@@ -344,8 +349,11 @@ class CaptiveGuardMonitorService : LifecycleService() {
                     val accountChanged = account.isNotEmpty() && account != lastSyncedAccount
                     syncCloudConfigNow(forceConditional = !accountChanged)
                 }
-                val intervalSec = app.settingsRepository.settings.value.clampedSyncIntervalSeconds
-                delay(intervalSec * 1_000L)
+                val delayMs = ProvisioningPolicyResolver.resolveCloudSyncDelayMs(
+                    hasSyncedCloudConfig = app.settingsRepository.hasSyncedCloudConfig(),
+                    configuredIntervalSeconds = app.settingsRepository.settings.value.clampedSyncIntervalSeconds
+                )
+                delay(delayMs)
             }
         }
     }

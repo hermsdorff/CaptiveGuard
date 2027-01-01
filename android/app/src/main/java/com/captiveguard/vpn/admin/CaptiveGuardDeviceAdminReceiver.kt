@@ -23,13 +23,11 @@ class CaptiveGuardDeviceAdminReceiver : DeviceAdminReceiver() {
 
     override fun onProfileProvisioningComplete(context: Context, intent: Intent) {
         super.onProfileProvisioningComplete(context, intent)
-        val app = context.applicationContext as? CaptiveGuardApp ?: return
-        app.eventLogStore.add(EventCategory.DEVICE_OWNER, "Provisioning completed; applying policies")
-        app.deviceOwnerController.applyBaselinePolicies(
-            app.settingsRepository.settings.value,
-            hasSyncedAccount = app.settingsRepository.hasSyncedCloudConfig()
+        ProvisioningBootstrap.completeProvisioning(
+            context = context,
+            intent = intent,
+            source = "PROFILE_PROVISIONING_COMPLETE"
         )
-        CaptiveGuardMonitorService.start(context)
     }
 
     override fun onDisabled(context: Context, intent: Intent) {
