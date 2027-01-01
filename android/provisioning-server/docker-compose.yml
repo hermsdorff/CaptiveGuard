@@ -1,0 +1,28 @@
+services:
+  captiveguard-provisioning:
+    container_name: captiveguard-provisioning
+    build: .
+    restart: unless-stopped
+    expose:
+      - "8080"
+    networks:
+      - proxy_net
+    volumes:
+      - ../app/build/outputs/apk/release/app-release.apk:/data/app-release.apk:ro
+    environment:
+      PROVISIONING_BASE_URL: ${PROVISIONING_BASE_URL:-http://192.168.1.241:8088}
+      PROVISIONING_ALLOW_HTTP: ${PROVISIONING_ALLOW_HTTP:-true}
+      PROVISIONING_LEAVE_SYSTEM_APPS: ${PROVISIONING_LEAVE_SYSTEM_APPS:-true}
+      PROVISIONING_VPN_HOST: ${PROVISIONING_VPN_HOST:-}
+      PROVISIONING_WG_GW: ${PROVISIONING_WG_GW:-}
+      PROVISIONING_TRUSTED_SSIDS: ${PROVISIONING_TRUSTED_SSIDS:-}
+      PROVISIONING_CAPTIVE_TIMEOUT: ${PROVISIONING_CAPTIVE_TIMEOUT:-}
+      PROVISIONING_ALLOW_MANUAL_STOP: ${PROVISIONING_ALLOW_MANUAL_STOP:-}
+      PROVISIONING_WIFI_SSID: ${PROVISIONING_WIFI_SSID:-}
+      PROVISIONING_WIFI_SECURITY_TYPE: ${PROVISIONING_WIFI_SECURITY_TYPE:-WPA}
+      PROVISIONING_WIFI_HIDDEN: ${PROVISIONING_WIFI_HIDDEN:-false}
+      PROVISIONING_WIFI_PASSWORD: ${PROVISIONING_WIFI_PASSWORD:-}
+
+networks:
+  proxy_net:
+    external: true

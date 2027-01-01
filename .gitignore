@@ -30,6 +30,7 @@ android/app/build/
 *.keystore
 *.p12
 android/keystore/
+android/provisioning-server/.env
 *.iml
 
 # Editor / OS files

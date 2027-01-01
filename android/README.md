@@ -92,6 +92,18 @@ CaptiveGuard implements the official Android Enterprise Fully Managed Device pro
    - Finish setup: Android invokes `ProvisioningModeActivity` (`Fully Managed Device`) and `AdminPolicyComplianceActivity`, which applies baseline policies with Kill Switch and `DISALLOW_MODIFY_ACCOUNTS` **unlocked** until a WireGuard config and first cloud sync succeed, and keeps Accessibility **disabled by default** for banking compatibility.
    - After setup completes, add the personal Google account; CaptiveGuard retries OpenWrt cloud sync every 30s until the first successful sync completes, then switches to the configured interval (`900s` default).
 
+### Local Web Container (QR Code + APK Download)
+
+To host the QR Code web page and direct APK download locally without baking the APK into an image (`app-release.apk` is mounted read-only):
+
+```bash
+cd android/provisioning-server
+cp .env.example .env   # edit PROVISIONING_BASE_URL to your LAN IP or HTTPS domain
+docker compose up -d --build
+```
+
+Open the URL configured in `PROVISIONING_BASE_URL` (proxied to `captiveguard-provisioning:8080` over the external Docker network `proxy_net`, with no host port published) to display the QR Code and download `app-release.apk` directly. After rebuilding the release APK, run `docker compose restart` to refresh the checksum and QR Code. For Android Enterprise setups that require valid TLS, terminate HTTPS at your reverse proxy and set `PROVISIONING_BASE_URL=https://...` and `PROVISIONING_ALLOW_HTTP=false`.
+
 ## Provisioning as Device Owner (ADB)
 
 On a freshly factory-reset device (before adding any Google accounts):
