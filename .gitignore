@@ -26,6 +26,10 @@ android/local.properties
 android/.gradle/
 android/build/
 android/app/build/
+*.jks
+*.keystore
+*.p12
+android/keystore/
 *.iml
 
 # Editor / OS files

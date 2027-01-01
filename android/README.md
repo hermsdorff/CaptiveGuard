@@ -60,6 +60,15 @@ cd android
 
 Debug APK output: `android/app/build/outputs/apk/debug/app-debug.apk`.
 
+To build a signed release APK (`DEBUG = false`), configure the release signing keys (and optional APK Signature Scheme v3.1 key-rotation lineage) in gitignored `android/local.properties` (see [local.properties.example](local.properties.example)) and run:
+
+```bash
+cd android
+./gradlew testReleaseUnitTest assembleRelease
+```
+
+Release APK output: `android/app/build/outputs/apk/release/app-release.apk`.
+
 ## Provisioning as Device Owner (ADB)
 
 On a freshly factory-reset device (before adding any Google accounts):

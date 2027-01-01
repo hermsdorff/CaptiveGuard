@@ -10,3 +10,16 @@ captiveguard.cloudApiToken=<GENERATED_BEARER_TOKEN>
 captiveguard.cloudCertSha256=
 # Optional fixed Google account override (leave empty to auto-detect device Google account).
 captiveguard.cloudAccountEmail=
+
+# Optional release signing (required for signed release APK builds).
+# captiveguard.releaseStoreFile=keystore/captiveguard-release.jks
+# captiveguard.releaseStorePassword=<RELEASE_KEYSTORE_PASSWORD>
+# captiveguard.releaseKeyAlias=captiveguard-release
+# captiveguard.releaseKeyPassword=<RELEASE_KEY_PASSWORD>
+
+# Optional APK Signature Scheme v3.1 key rotation lineage (upgrades devices signed with an older key).
+# captiveguard.rotationOldStoreFile=/path/to/old.keystore
+# captiveguard.rotationOldStorePassword=<OLD_KEYSTORE_PASSWORD>
+# captiveguard.rotationOldKeyAlias=<OLD_KEY_ALIAS>
+# captiveguard.rotationOldKeyPassword=<OLD_KEY_PASSWORD>
+# captiveguard.rotationLineageFile=keystore/captiveguard-signing-lineage

@@ -1,3 +1,6 @@
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.Properties
 
 plugins {
@@ -19,6 +22,42 @@ fun buildConfigString(propKey: String): String {
     return "\"$escaped\""
 }
 
+fun resolveLocalFile(propKey: String): File? {
+    val raw = localProps.getProperty(propKey, "").trim()
+    if (raw.isEmpty()) return null
+    val expanded = if (raw.startsWith("~/")) {
+        System.getProperty("user.home") + raw.substring(1)
+    } else {
+        raw
+    }
+    val candidate = File(expanded)
+    return if (candidate.isAbsolute) candidate else rootProject.file(expanded)
+}
+
+val releaseStoreFile = resolveLocalFile("captiveguard.releaseStoreFile")
+val releaseStorePassword = localProps.getProperty("captiveguard.releaseStorePassword", "").trim()
+val releaseKeyAlias = localProps.getProperty("captiveguard.releaseKeyAlias", "").trim()
+val releaseKeyPassword = localProps.getProperty("captiveguard.releaseKeyPassword", "").trim()
+val hasReleaseSigning = releaseStoreFile != null &&
+    releaseStoreFile.exists() &&
+    releaseStorePassword.isNotEmpty() &&
+    releaseKeyAlias.isNotEmpty() &&
+    releaseKeyPassword.isNotEmpty()
+
+val rotationOldStoreFile = resolveLocalFile("captiveguard.rotationOldStoreFile")
+val rotationOldStorePassword = localProps.getProperty("captiveguard.rotationOldStorePassword", "").trim()
+val rotationOldKeyAlias = localProps.getProperty("captiveguard.rotationOldKeyAlias", "").trim()
+val rotationOldKeyPassword = localProps.getProperty("captiveguard.rotationOldKeyPassword", "").trim()
+val rotationLineageFile = resolveLocalFile("captiveguard.rotationLineageFile")
+val hasKeyRotation = hasReleaseSigning &&
+    rotationOldStoreFile != null &&
+    rotationOldStoreFile.exists() &&
+    rotationOldStorePassword.isNotEmpty() &&
+    rotationOldKeyAlias.isNotEmpty() &&
+    rotationOldKeyPassword.isNotEmpty() &&
+    rotationLineageFile != null &&
+    rotationLineageFile.exists()
+
 android {
     namespace = "com.captiveguard.vpn"
     compileSdk = 35
@@ -39,9 +78,27 @@ android {
         buildConfigField("String", "CLOUD_ACCOUNT_EMAIL", buildConfigString("captiveguard.cloudAccountEmail"))
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = releaseStoreFile
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
+    }
+
     buildTypes {
         release {
+            isDebuggable = false
             isMinifyEnabled = false
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -93,4 +150,75 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
     testImplementation("org.json:json:20240303")
+}
+
+val rotateReleaseApkSignature by tasks.registering {
+    onlyIf { hasKeyRotation }
+    doLast {
+        val apksigner = File(android.sdkDirectory, "build-tools/${android.buildToolsVersion}/apksigner")
+        if (!apksigner.exists()) {
+            throw GradleException("apksigner not found at ${apksigner.absolutePath}")
+        }
+        val releaseApk = layout.buildDirectory.file("outputs/apk/release/app-release.apk").get().asFile
+        if (!releaseApk.exists()) {
+            throw GradleException("Release APK not found at ${releaseApk.absolutePath}")
+        }
+        val tempApk = File(releaseApk.parentFile, "app-release.rotated.apk")
+        tempApk.delete()
+
+        val signProcess = ProcessBuilder(
+            apksigner.absolutePath, "sign",
+            "--v4-signing-enabled", "false",
+            "--debuggable-apk-permitted", "false",
+            "--ks", rotationOldStoreFile!!.absolutePath,
+            "--ks-key-alias", rotationOldKeyAlias,
+            "--ks-pass", "env:OLD_KS_PASS",
+            "--key-pass", "env:OLD_KEY_PASS",
+            "--next-signer",
+            "--ks", releaseStoreFile!!.absolutePath,
+            "--ks-key-alias", releaseKeyAlias,
+            "--ks-pass", "env:NEW_KS_PASS",
+            "--key-pass", "env:NEW_KEY_PASS",
+            "--lineage", rotationLineageFile!!.absolutePath,
+            "--out", tempApk.absolutePath,
+            releaseApk.absolutePath
+        ).redirectErrorStream(true).apply {
+            environment()["OLD_KS_PASS"] = rotationOldStorePassword
+            environment()["OLD_KEY_PASS"] = rotationOldKeyPassword
+            environment()["NEW_KS_PASS"] = releaseStorePassword
+            environment()["NEW_KEY_PASS"] = releaseKeyPassword
+        }.start()
+
+        val signOutput = signProcess.inputStream.bufferedReader().readText()
+        val signExit = signProcess.waitFor()
+        if (signExit != 0) {
+            tempApk.delete()
+            throw GradleException("apksigner sign (v3.1 rotation) failed (exit $signExit):\n$signOutput")
+        }
+
+        val verifyProcess = ProcessBuilder(
+            apksigner.absolutePath, "verify",
+            "--print-certs",
+            tempApk.absolutePath
+        ).redirectErrorStream(true).start()
+
+        val verifyOutput = verifyProcess.inputStream.bufferedReader().readText()
+        val verifyExit = verifyProcess.waitFor()
+        if (verifyExit != 0) {
+            tempApk.delete()
+            throw GradleException("apksigner verify failed (exit $verifyExit):\n$verifyOutput")
+        }
+
+        Files.move(
+            tempApk.toPath(),
+            releaseApk.toPath(),
+            StandardCopyOption.REPLACE_EXISTING,
+            StandardCopyOption.ATOMIC_MOVE
+        )
+        logger.lifecycle("Rotated release APK signature using v3.1 lineage: ${releaseApk.absolutePath}")
+    }
+}
+
+tasks.matching { it.name == "assembleRelease" }.configureEach {
+    finalizedBy(rotateReleaseApkSignature)
 }
