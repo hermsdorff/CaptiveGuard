@@ -8,6 +8,16 @@ import android.os.UserManager
 import com.captiveguard.vpn.data.CaptiveGuardSettings
 import com.captiveguard.vpn.data.DeviceOwnerStatus
 
+internal enum class PermissionGrantAction {
+    GRANT,
+    DENY
+}
+
+internal data class PermissionPolicyEntry(
+    val permission: String,
+    val action: PermissionGrantAction
+)
+
 class DeviceOwnerController(private val context: Context) {
 
     private val dpm: DevicePolicyManager =
@@ -75,31 +85,27 @@ class DeviceOwnerController(private val context: Context) {
             }
         }
 
-        // Auto-grant permissions required for Wi-Fi SSID detection, Google account lookup, and notifications.
-        autoGrantPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
-        autoGrantPermission(Manifest.permission.ACCESS_FINE_LOCATION)
-        autoGrantPermission(Manifest.permission.GET_ACCOUNTS)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            autoGrantPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        // Apply baseline runtime permission policy (foreground location only for Wi-Fi SSID reading).
+        baselinePermissionPolicy(Build.VERSION.SDK_INT).forEach { entry ->
+            val grantState = when (entry.action) {
+                PermissionGrantAction.GRANT -> DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED
+                PermissionGrantAction.DENY -> DevicePolicyManager.PERMISSION_GRANT_STATE_DENIED
+            }
+            setPermissionGrantState(entry.permission, grantState)
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            autoGrantPermission(Manifest.permission.POST_NOTIFICATIONS)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            runCatching { dpm.setLocationEnabled(adminComponent, true) }
-        }
+        // Lock DISALLOW_CONFIG_LOCATION when enforced (without forcing device-wide Location on).
         if (enforced && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             runCatching { dpm.addUserRestriction(adminComponent, UserManager.DISALLOW_CONFIG_LOCATION) }
         }
     }
 
-    private fun autoGrantPermission(permission: String) {
+    private fun setPermissionGrantState(permission: String, grantState: Int) {
         runCatching {
             dpm.setPermissionGrantState(
                 adminComponent,
                 selfPackage,
                 permission,
-                DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED
+                grantState
             )
         }
     }
@@ -225,5 +231,23 @@ class DeviceOwnerController(private val context: Context) {
             disallowConfigLocation = disallowConfigLocation,
             disallowSafeBoot = restrictions?.getBoolean(UserManager.DISALLOW_SAFE_BOOT, false) ?: false
         )
+    }
+
+    companion object {
+        internal fun baselinePermissionPolicy(sdkInt: Int): List<PermissionPolicyEntry> = buildList {
+            // On Android 12+ (targetSdk 35), ACCESS_FINE_LOCATION requires ACCESS_COARSE_LOCATION
+            // to remain granted as well (foreground "Allow only while using" + "Use precise location").
+            add(PermissionPolicyEntry(Manifest.permission.ACCESS_COARSE_LOCATION, PermissionGrantAction.GRANT))
+            add(PermissionPolicyEntry(Manifest.permission.ACCESS_FINE_LOCATION, PermissionGrantAction.GRANT))
+            add(PermissionPolicyEntry(Manifest.permission.GET_ACCOUNTS, PermissionGrantAction.GRANT))
+            if (sdkInt >= Build.VERSION_CODES.Q) {
+                // Explicitly revoke background location on existing installs instead of merely
+                // stopping auto-grant, so Settings drops to "Allow only while using".
+                add(PermissionPolicyEntry(Manifest.permission.ACCESS_BACKGROUND_LOCATION, PermissionGrantAction.DENY))
+            }
+            if (sdkInt >= Build.VERSION_CODES.TIRAMISU) {
+                add(PermissionPolicyEntry(Manifest.permission.POST_NOTIFICATIONS, PermissionGrantAction.GRANT))
+            }
+        }
     }
 }
