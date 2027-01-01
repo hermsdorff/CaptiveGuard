@@ -22,8 +22,9 @@ Native Kotlin + Jetpack Compose Android client (`com.captiveguard.vpn`) that mir
    - Scans **installed apps** (on startup, every 15 minutes, or on demand).
    - Monitors **opened/foreground apps** via `AccessibilityService` (instant) and `UsageStatsManager` (2s fallback).
    - Monitors **installing apps** via `PackageInstaller.SessionCallback` and `ACTION_PACKAGE_ADDED`.
-   - Parses Play Store HTML using structured `application/ld+json` `SoftwareApplication.contentRating` first (falling back to `<span itemprop="contentRating">`) to avoid false positives from recommended apps.
-   - Detects regional 18+ ratings (`Classificação 18 anos`, `PEGI 18`, `Rated for 18+`, `Adults only 18+`, `USK: Ages 18+`, plus optional ESRB `Mature 17+`).
+   - Parses Play Store HTML using structured `application/ld+json` (`SoftwareApplication.contentRating` and `applicationCategory`, falling back to `<span itemprop="contentRating">`) plus content descriptors from `AF_initDataCallback` `ds:5` (ignoring `ds:8` "Similar apps" and statutory boilerplate) to differentiate sexual/erotic/dating 18+ apps from commerce, finance, lottery, and other non-sexual 18+ apps.
+   - Detects regional 18+ ratings (`Classificação 18 anos`, `PEGI 18`, `Rated for 18+`, `Adults only 18+`, `USK: Ages 18+`, plus optional ESRB `Mature 17+`), blocks `DATING`, `SOCIAL`, and sexual/erotic-descriptor 18+ apps, performs a targeted secondary `PEGI 18` (`gl=GB`) lookup for sub-18+ non-exempt apps carrying sexual descriptors (catching apps rated 14+ in BR but `PEGI 18` internationally while sparing mainstream apps), and exempts utility/commerce/finance categories (`SHOPPING`, `FINANCE`, etc.) and non-sexual 18+ apps (e.g. lotteries).
+   - Prunes uninstalled packages from the rating cache during scans so stale/cancelled-install ghost entries are automatically removed.
    - Closes & silently uninstalls 18+ apps in Device Owner mode (`setPackagesSuspended` → silent `PackageInstaller.uninstall` → `setApplicationHidden` fallback for non-removable stubs), or kills background process + prompts uninstall in standard mode.
    - Cancels active 18+ install sessions (`abandonSession`) when allowed, and queues them for immediate uninstall upon completion otherwise.
 

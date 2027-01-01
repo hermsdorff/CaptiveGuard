@@ -19,13 +19,25 @@ import com.captiveguard.vpn.data.EventCategory
 import com.captiveguard.vpn.data.EventLogStore
 import com.captiveguard.vpn.data.RatingCacheStore
 import com.captiveguard.vpn.data.SettingsRepository
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+
+data class PendingUninstallPrompt(
+    val packageName: String,
+    val appLabel: String,
+    val contentRating: String
+)
 
 interface AppEnforcer {
     fun isExemptPackage(packageName: String): Boolean
     fun getInstalledCandidatePackages(): List<Pair<String, String>>
     fun getAppLabel(packageName: String): String
+    fun isPackageInstalled(packageName: String): Boolean = true
     fun cancelInstallSession(sessionId: Int, packageName: String, appLabel: String, contentRating: String): Boolean
     fun closeAndUninstall(packageName: String, appLabel: String, contentRating: String, reason: String)
+    fun onPackageUninstalled(packageName: String) {}
 }
 
 class AppEnforcementManager(
@@ -40,6 +52,38 @@ class AppEnforcementManager(
     private val am: ActivityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
     private val notificationManager: NotificationManager =
         context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+    private val _pendingUninstallPrompts = MutableStateFlow<List<PendingUninstallPrompt>>(emptyList())
+    val pendingUninstallPrompts: StateFlow<List<PendingUninstallPrompt>> = _pendingUninstallPrompts.asStateFlow()
+
+    override fun isPackageInstalled(packageName: String): Boolean {
+        return runCatching {
+            pm.getApplicationInfo(packageName, 0)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun enqueueUninstallPrompt(packageName: String, appLabel: String, contentRating: String) {
+        if (packageName.isBlank() || !isPackageInstalled(packageName)) return
+        _pendingUninstallPrompts.update { current ->
+            if (current.any { it.packageName == packageName }) {
+                current
+            } else {
+                current + PendingUninstallPrompt(packageName, appLabel, contentRating)
+            }
+        }
+    }
+
+    fun dequeueUninstallPrompt(packageName: String) {
+        _pendingUninstallPrompts.update { current ->
+            current.filterNot { it.packageName == packageName }
+        }
+    }
+
+    override fun onPackageUninstalled(packageName: String) {
+        dequeueUninstallPrompt(packageName)
+        runCatching { notificationManager.cancel(packageName.hashCode()) }
+    }
 
     override fun isExemptPackage(packageName: String): Boolean {
         if (packageName.isBlank()) return true
@@ -121,12 +165,13 @@ class AppEnforcementManager(
         contentRating: String,
         reason: String
     ) {
-        // 1. Always push the user back to the Home screen to close any foreground activity.
-        sendToHome()
-
         if (deviceOwnerController.isDeviceOwner()) {
-            // 2. Suspend package first to force-kill and freeze immediately while keeping it
-            //    eligible for silent PackageInstaller.uninstall().
+            // Only push to Home when closing an active/new app, not while scanning from CaptiveGuard.
+            if (reason != "installed-scan") {
+                sendToHome()
+            }
+            // Suspend package first to force-kill and freeze immediately while keeping it
+            // eligible for silent PackageInstaller.uninstall().
             val suspended = deviceOwnerController.forceCloseAndFreezeApp(packageName)
             eventLogStore.add(
                 EventCategory.APP_GUARD,
@@ -134,22 +179,38 @@ class AppEnforcementManager(
             )
             triggerSilentUninstall(packageName, appLabel, contentRating)
         } else {
-            // Standard (non-Device-Owner) mode: kill background processes + open uninstall dialog.
+            // Standard (non-Device-Owner) mode:
+            // Avoid calling sendToHome() during installed-scan or newly-installed so we don't push
+            // CaptiveGuard into the background and trigger Android 14/15 BAL blocks.
+            if (reason.startsWith("foreground")) {
+                if (!CaptiveGuardAccessibilityService.requestGoHome()) {
+                    sendToHome()
+                }
+            }
             runCatching { am.killBackgroundProcesses(packageName) }
             ratingCache.updateAction(packageName, EnforcementAction.UNINSTALL_PROMPTED)
             eventLogStore.add(
                 EventCategory.APP_GUARD,
                 "Prompting uninstall of 18+ app $appLabel ($packageName) [$contentRating] (not Device Owner, reason=$reason)"
             )
-            runCatching {
-                val deleteIntent = Intent(Intent.ACTION_DELETE, Uri.parse("package:$packageName"))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(deleteIntent)
-            }
+            // Enqueue for sequential foreground prompting by MainActivity (avoids BAL blocks and overlapping dialogs).
+            enqueueUninstallPrompt(packageName, appLabel, contentRating)
+
+            // Also attach a tappable notification contentIntent so tapping the alert opens the
+            // system uninstall dialog immediately even when CaptiveGuard is in the background.
+            val deleteIntent = Intent(Intent.ACTION_DELETE, Uri.parse("package:$packageName"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val contentIntent = PendingIntent.getActivity(
+                context,
+                packageName.hashCode(),
+                deleteIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
             postAlertNotification(
                 packageName.hashCode(),
                 context.getString(R.string.notif_adult_blocked_title),
-                context.getString(R.string.notif_adult_blocked_prompt_body, appLabel, contentRating)
+                context.getString(R.string.notif_adult_blocked_prompt_body, appLabel, contentRating),
+                contentIntent = contentIntent
             )
         }
     }
@@ -196,17 +257,24 @@ class AppEnforcementManager(
         }
     }
 
-    fun postAlertNotification(notificationId: Int, title: String, body: String) {
+    fun postAlertNotification(
+        notificationId: Int,
+        title: String,
+        body: String,
+        contentIntent: PendingIntent? = null
+    ) {
         runCatching {
-            val notification = NotificationCompat.Builder(context, CaptiveGuardApp.CHANNEL_SECURITY_ALERTS)
+            val builder = NotificationCompat.Builder(context, CaptiveGuardApp.CHANNEL_SECURITY_ALERTS)
                 .setSmallIcon(R.drawable.ic_shield_vpn)
                 .setContentTitle(title)
                 .setContentText(body)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(body))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setAutoCancel(true)
-                .build()
-            notificationManager.notify(notificationId, notification)
+            if (contentIntent != null) {
+                builder.setContentIntent(contentIntent)
+            }
+            notificationManager.notify(notificationId, builder.build())
         }
     }
 

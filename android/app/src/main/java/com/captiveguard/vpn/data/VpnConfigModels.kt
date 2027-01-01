@@ -118,6 +118,8 @@ data class DeviceOwnerStatus(
     val privateDnsOff: Boolean = false,
     val disallowModifyAccounts: Boolean = false,
     val uninstallBlocked: Boolean = false,
+    val userControlDisabled: Boolean = false,
+    val disallowConfigLocation: Boolean = false,
     val disallowSafeBoot: Boolean = false
 )
 

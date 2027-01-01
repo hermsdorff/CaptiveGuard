@@ -36,6 +36,10 @@ class AppGuardCoordinator(
 
         onScanStateChanged(true, 0L)
         try {
+            val stalePackages = cache.entries.value.keys.filter { !enforcer.isPackageInstalled(it) }
+            for (stalePkg in stalePackages) {
+                onPackageRemoved(stalePkg)
+            }
             val candidates = enforcer.getInstalledCandidatePackages()
             eventLogStore.add(
                 EventCategory.APP_GUARD,
@@ -77,7 +81,10 @@ class AppGuardCoordinator(
 
         val now = clockMs()
         val cached = cache.get(packageName)
-        if (cached != null && cached.status == RatingStatus.ADULT_18_PLUS) {
+        if (cached != null &&
+            cached.status == RatingStatus.ADULT_18_PLUS &&
+            cached.ruleVersion >= CachedAppRating.CURRENT_RULE_VERSION
+        ) {
             // Immediately block any known 18+ app without waiting for network!
             enforcer.closeAndUninstall(
                 packageName = packageName,
@@ -153,6 +160,16 @@ class AppGuardCoordinator(
         }
     }
 
+    /**
+     * Called when a package is uninstalled (either silently or via user confirmation).
+     */
+    fun onPackageRemoved(packageName: String) {
+        if (packageName.isBlank()) return
+        pendingUninstallPackages.remove(packageName)
+        cache.remove(packageName)
+        enforcer.onPackageUninstalled(packageName)
+    }
+
     private suspend fun evaluatePackage(
         packageName: String,
         appLabel: String,
@@ -179,9 +196,23 @@ class AppGuardCoordinator(
             isAdult18Plus = result.isAdult18Plus,
             status = result.status,
             checkedAtEpochMs = now,
-            lastAction = existing?.lastAction ?: EnforcementAction.NONE
+            lastAction = existing?.lastAction ?: EnforcementAction.NONE,
+            applicationCategory = result.applicationCategory,
+            contentDescriptors = result.contentDescriptors,
+            ruleVersion = CachedAppRating.CURRENT_RULE_VERSION
         )
         cache.put(updated)
+        if (!result.isAdult18Plus &&
+            PlayStoreRatingParser.isAdult18Plus(result.contentRating, settings.blockMature17Plus)
+        ) {
+            eventLogStore.add(
+                EventCategory.APP_GUARD,
+                "Allowed non-erotic 18+ app $appLabel ($packageName) " +
+                    "[cat=${result.applicationCategory.ifBlank { "-" }}, " +
+                    "rating=${result.contentRating}, " +
+                    "desc=${result.contentDescriptors.ifBlank { "none" }}]"
+            )
+        }
         return result.status == RatingStatus.ADULT_18_PLUS
     }
 

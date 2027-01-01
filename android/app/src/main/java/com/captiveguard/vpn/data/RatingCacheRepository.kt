@@ -30,9 +30,13 @@ data class CachedAppRating(
     val isAdult18Plus: Boolean,
     val status: RatingStatus,
     val checkedAtEpochMs: Long,
-    val lastAction: EnforcementAction = EnforcementAction.NONE
+    val lastAction: EnforcementAction = EnforcementAction.NONE,
+    val applicationCategory: String = "",
+    val contentDescriptors: String = "",
+    val ruleVersion: Int = CURRENT_RULE_VERSION
 ) {
     fun isExpired(nowMs: Long): Boolean {
+        if (ruleVersion < CURRENT_RULE_VERSION) return true
         val age = nowMs - checkedAtEpochMs
         return when (status) {
             RatingStatus.SAFE -> age >= SAFE_TTL_MS
@@ -43,6 +47,7 @@ data class CachedAppRating(
     }
 
     companion object {
+        const val CURRENT_RULE_VERSION = 4
         const val SAFE_TTL_MS = 7L * 24L * 60L * 60L * 1000L
         const val NOT_ON_STORE_TTL_MS = 24L * 60L * 60L * 1000L
     }
@@ -53,6 +58,7 @@ interface RatingCacheStore {
     fun get(packageName: String): CachedAppRating?
     fun put(rating: CachedAppRating)
     fun updateAction(packageName: String, action: EnforcementAction)
+    fun remove(packageName: String)
     fun clear()
 }
 
@@ -90,6 +96,16 @@ class RatingCacheRepository(context: Context) : RatingCacheStore {
         }
     }
 
+    override fun remove(packageName: String) {
+        synchronized(lock) {
+            if (!_entries.value.containsKey(packageName)) return
+            val mutable = _entries.value.toMutableMap()
+            mutable.remove(packageName)
+            _entries.value = mutable.toMap()
+            saveToDisk(mutable)
+        }
+    }
+
     override fun clear() {
         synchronized(lock) {
             _entries.value = emptyMap()
@@ -115,6 +131,20 @@ class RatingCacheRepository(context: Context) : RatingCacheStore {
                 val action = runCatching {
                     EnforcementAction.valueOf(obj.optString("lastAction", EnforcementAction.NONE.name))
                 }.getOrDefault(EnforcementAction.NONE)
+                val ruleVersion = obj.optInt("ruleVersion", 1)
+                if (ruleVersion < CachedAppRating.CURRENT_RULE_VERSION) {
+                    continue
+                }
+                val applicationCategory = if (!obj.isNull("applicationCategory")) {
+                    obj.optString("applicationCategory", "")
+                } else {
+                    ""
+                }
+                val contentDescriptors = if (!obj.isNull("contentDescriptors")) {
+                    obj.optString("contentDescriptors", "")
+                } else {
+                    ""
+                }
                 map[pkg] = CachedAppRating(
                     packageName = pkg,
                     appLabel = obj.optString("appLabel", pkg),
@@ -122,7 +152,10 @@ class RatingCacheRepository(context: Context) : RatingCacheStore {
                     isAdult18Plus = obj.optBoolean("isAdult18Plus", false),
                     status = status,
                     checkedAtEpochMs = obj.optLong("checkedAtEpochMs", 0L),
-                    lastAction = action
+                    lastAction = action,
+                    applicationCategory = applicationCategory,
+                    contentDescriptors = contentDescriptors,
+                    ruleVersion = ruleVersion
                 )
             }
             map
@@ -143,6 +176,9 @@ class RatingCacheRepository(context: Context) : RatingCacheStore {
                     .put("status", item.status.name)
                     .put("checkedAtEpochMs", item.checkedAtEpochMs)
                     .put("lastAction", item.lastAction.name)
+                    .put("applicationCategory", item.applicationCategory)
+                    .put("contentDescriptors", item.contentDescriptors)
+                    .put("ruleVersion", item.ruleVersion)
                 arr.put(obj)
             }
             val tmp = File(file.parentFile, "${file.name}.tmp")

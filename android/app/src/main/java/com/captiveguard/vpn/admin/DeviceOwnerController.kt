@@ -44,6 +44,9 @@ class DeviceOwnerController(private val context: Context) {
                     }
                 }
                 dpm.setUninstallBlocked(adminComponent, selfPackage, true)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    runCatching { dpm.setUserControlDisabledPackages(adminComponent, listOf(selfPackage)) }
+                }
                 if (settings.disallowSafeBoot) {
                     dpm.addUserRestriction(adminComponent, UserManager.DISALLOW_SAFE_BOOT)
                 } else {
@@ -61,6 +64,12 @@ class DeviceOwnerController(private val context: Context) {
                     dpm.clearUserRestriction(adminComponent, UserManager.DISALLOW_CONFIG_PRIVATE_DNS)
                 }
                 dpm.setUninstallBlocked(adminComponent, selfPackage, false)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    runCatching { dpm.setUserControlDisabledPackages(adminComponent, emptyList()) }
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    dpm.clearUserRestriction(adminComponent, UserManager.DISALLOW_CONFIG_LOCATION)
+                }
                 dpm.clearUserRestriction(adminComponent, UserManager.DISALLOW_SAFE_BOOT)
                 dpm.clearUserRestriction(adminComponent, UserManager.DISALLOW_MODIFY_ACCOUNTS)
             }
@@ -78,6 +87,9 @@ class DeviceOwnerController(private val context: Context) {
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             runCatching { dpm.setLocationEnabled(adminComponent, true) }
+        }
+        if (enforced && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching { dpm.addUserRestriction(adminComponent, UserManager.DISALLOW_CONFIG_LOCATION) }
         }
     }
 
@@ -173,6 +185,18 @@ class DeviceOwnerController(private val context: Context) {
         }
         val restrictions = runCatching { dpm.getUserRestrictions(adminComponent) }.getOrNull()
         val uninstallBlocked = runCatching { dpm.isUninstallBlocked(adminComponent, selfPackage) }.getOrDefault(false)
+        val userControlDisabled = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching {
+                dpm.getUserControlDisabledPackages(adminComponent).contains(selfPackage)
+            }.getOrDefault(false)
+        } else {
+            false
+        }
+        val disallowConfigLocation = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            restrictions?.getBoolean(UserManager.DISALLOW_CONFIG_LOCATION, false) ?: false
+        } else {
+            false
+        }
         val disallowPrivateDns = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             restrictions?.getBoolean(UserManager.DISALLOW_CONFIG_PRIVATE_DNS, false) ?: false
         } else {
@@ -197,6 +221,8 @@ class DeviceOwnerController(private val context: Context) {
             privateDnsOff = privateDnsOff,
             disallowModifyAccounts = restrictions?.getBoolean(UserManager.DISALLOW_MODIFY_ACCOUNTS, false) ?: false,
             uninstallBlocked = uninstallBlocked,
+            userControlDisabled = userControlDisabled,
+            disallowConfigLocation = disallowConfigLocation,
             disallowSafeBoot = restrictions?.getBoolean(UserManager.DISALLOW_SAFE_BOOT, false) ?: false
         )
     }

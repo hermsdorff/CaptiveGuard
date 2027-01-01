@@ -4,6 +4,7 @@ import android.Manifest
 import android.accounts.AccountManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
@@ -18,12 +19,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.captiveguard.vpn.appguard.CaptiveGuardAccessibilityService
 import com.captiveguard.vpn.appguard.UsageStatsForegroundPoller
+import com.captiveguard.vpn.data.RatingStatus
 import com.captiveguard.vpn.service.CaptiveGuardMonitorService
 import com.captiveguard.vpn.ui.CaptiveGuardScreen
 import com.captiveguard.vpn.ui.tabs.GuardPermissionsState
 import com.captiveguard.vpn.ui.theme.CaptiveGuardTheme
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -32,6 +38,22 @@ class MainActivity : ComponentActivity() {
     private var permissionsState by mutableStateOf(
         GuardPermissionsState(false, false, false, false, false)
     )
+    private var activeUninstallPackage: String? = null
+    private var isActivityResumed: Boolean = false
+
+    private val uninstallLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        val pkg = activeUninstallPackage
+        activeUninstallPackage = null
+        if (!pkg.isNullOrBlank()) {
+            app.appEnforcementManager.dequeueUninstallPrompt(pkg)
+            if (!app.appEnforcementManager.isPackageInstalled(pkg)) {
+                app.appGuardCoordinator.onPackageRemoved(pkg)
+            }
+        }
+        maybeLaunchNextUninstallPrompt()
+    }
 
     private val vpnPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -69,6 +91,14 @@ class MainActivity : ComponentActivity() {
         hasAdminPinState = app.settingsRepository.hasAdminPin()
         refreshPermissions()
         CaptiveGuardMonitorService.start(this)
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                app.appEnforcementManager.pendingUninstallPrompts.collect {
+                    maybeLaunchNextUninstallPrompt()
+                }
+            }
+        }
 
         setContent {
             CaptiveGuardTheme {
@@ -120,6 +150,26 @@ class MainActivity : ComponentActivity() {
                     onScanNow = {
                         CaptiveGuardMonitorService.start(this, CaptiveGuardMonitorService.ACTION_SCAN_APPS_NOW)
                     },
+                    onUninstallApp = { item ->
+                        app.appEnforcementManager.enqueueUninstallPrompt(
+                            item.packageName,
+                            item.appLabel,
+                            item.contentRating
+                        )
+                        maybeLaunchNextUninstallPrompt()
+                    },
+                    onUninstallAllBlocked = {
+                        app.ratingCacheRepository.entries.value.values
+                            .filter { it.status == RatingStatus.ADULT_18_PLUS }
+                            .forEach { item ->
+                                app.appEnforcementManager.enqueueUninstallPrompt(
+                                    item.packageName,
+                                    item.appLabel,
+                                    item.contentRating
+                                )
+                            }
+                        maybeLaunchNextUninstallPrompt()
+                    },
                     onReapplyPolicies = {
                         CaptiveGuardMonitorService.start(this, CaptiveGuardMonitorService.ACTION_REAPPLY_POLICIES)
                     },
@@ -150,9 +200,36 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        isActivityResumed = true
         app.settingsRepository.reload()
         hasAdminPinState = app.settingsRepository.hasAdminPin()
         refreshPermissions()
+        maybeLaunchNextUninstallPrompt()
+    }
+
+    override fun onPause() {
+        isActivityResumed = false
+        super.onPause()
+    }
+
+    private fun maybeLaunchNextUninstallPrompt() {
+        if (!isActivityResumed || activeUninstallPackage != null) return
+        while (true) {
+            val prompt = app.appEnforcementManager.pendingUninstallPrompts.value.firstOrNull() ?: return
+            if (!app.appEnforcementManager.isPackageInstalled(prompt.packageName)) {
+                app.appGuardCoordinator.onPackageRemoved(prompt.packageName)
+                continue
+            }
+            activeUninstallPackage = prompt.packageName
+            val deleteIntent = Intent(Intent.ACTION_DELETE, Uri.parse("package:${prompt.packageName}"))
+            runCatching {
+                uninstallLauncher.launch(deleteIntent)
+            }.onFailure {
+                activeUninstallPackage = null
+                app.appEnforcementManager.dequeueUninstallPrompt(prompt.packageName)
+            }
+            break
+        }
     }
 
     private fun requestVpnAndConnect() {

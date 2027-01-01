@@ -20,12 +20,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -80,6 +82,8 @@ fun AppGuardTab(
     hasAdminPin: Boolean,
     onSaveSettings: (CaptiveGuardSettings) -> Unit,
     onScanNow: () -> Unit,
+    onUninstallApp: (CachedAppRating) -> Unit,
+    onUninstallAllBlocked: () -> Unit,
     onOpenUsageAccessSettings: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onRequestLocationPermission: () -> Unit,
@@ -171,6 +175,28 @@ fun AppGuardTab(
                         softWrap = false,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+                if (adultCount > 0 && !permissions.isDeviceOwner) {
+                    Button(
+                        onClick = onUninstallAllBlocked,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ext.danger,
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.btn_uninstall_all_blocked, adultCount),
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
@@ -339,15 +365,45 @@ fun AppGuardTab(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val details = buildList {
+                                add(app.packageName)
+                                add(app.contentRating.ifBlank { app.status.name })
+                                if (app.applicationCategory.isNotBlank()) {
+                                    add(app.applicationCategory)
+                                }
+                                if (app.status == RatingStatus.ADULT_18_PLUS && app.contentDescriptors.isNotBlank()) {
+                                    add(app.contentDescriptors)
+                                }
+                            }.joinToString(" • ")
                             Text(
-                                text = "${app.packageName} • ${app.contentRating.ifBlank { app.status.name }}",
+                                text = details,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = ext.mutedText,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        StatusPill(txt, bg, fg)
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            StatusPill(txt, bg, fg)
+                            if (app.status == RatingStatus.ADULT_18_PLUS) {
+                                TextButton(
+                                    onClick = { onUninstallApp(app) },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.btn_uninstall),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = ext.danger,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

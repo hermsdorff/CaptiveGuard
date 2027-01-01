@@ -44,6 +44,8 @@
     <string name="btn_import_conf">Importar .conf</string>
     <string name="btn_add_current_ssid">Adicionar SSID atual</string>
     <string name="btn_scan_now">Verificar apps instalados</string>
+    <string name="btn_uninstall">Desinstalar</string>
+    <string name="btn_uninstall_all_blocked">Desinstalar %1$d apps 18+ bloqueados</string>
     <string name="btn_reapply_policies">Reaplicar Políticas</string>
     <string name="btn_copy">Copiar</string>
     <string name="btn_open_settings">Ativar</string>
@@ -129,6 +131,8 @@
     <string name="do_disallow_private_dns">DISALLOW_CONFIG_PRIVATE_DNS</string>
     <string name="do_private_dns_off">DNS Privado (DoT) Desativado</string>
     <string name="do_uninstall_blocked">Desinstalação Bloqueada</string>
+    <string name="do_user_control_disabled">Forçar Parada / Limpar Dados Bloqueados</string>
+    <string name="do_disallow_config_location">DISALLOW_CONFIG_LOCATION</string>
     <string name="do_safe_boot">DISALLOW_SAFE_BOOT</string>
     <string name="do_disallow_modify_accounts">DISALLOW_MODIFY_ACCOUNTS</string>
 

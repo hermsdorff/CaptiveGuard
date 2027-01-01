@@ -44,10 +44,19 @@ class PackageInstallMonitor(
     private val packageAddedReceiver = object : BroadcastReceiver() {
         override fun onReceive(ctx: Context?, intent: Intent?) {
             val action = intent?.action ?: return
-            if (action != Intent.ACTION_PACKAGE_ADDED && action != Intent.ACTION_PACKAGE_REPLACED) return
             val pkg = intent.data?.schemeSpecificPart ?: return
-            scope.launch {
-                coordinator.onPackageAddedOrFinished(pkg)
+            when (action) {
+                Intent.ACTION_PACKAGE_ADDED, Intent.ACTION_PACKAGE_REPLACED -> {
+                    scope.launch {
+                        coordinator.onPackageAddedOrFinished(pkg)
+                    }
+                }
+                Intent.ACTION_PACKAGE_REMOVED -> {
+                    if (intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
+                    scope.launch {
+                        coordinator.onPackageRemoved(pkg)
+                    }
+                }
             }
         }
     }
@@ -67,6 +76,7 @@ class PackageInstallMonitor(
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_PACKAGE_ADDED)
             addAction(Intent.ACTION_PACKAGE_REPLACED)
+            addAction(Intent.ACTION_PACKAGE_REMOVED)
             addDataScheme("package")
         }
         ContextCompat.registerReceiver(
