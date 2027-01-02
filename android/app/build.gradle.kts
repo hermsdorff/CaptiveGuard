@@ -78,9 +78,9 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         buildConfigField("String", "CLOUD_CONFIG_URL", buildConfigString("captiveguard.cloudConfigUrl"))
-        buildConfigField("String", "CLOUD_API_TOKEN", buildConfigString("captiveguard.cloudApiToken"))
+        buildConfigField("String", "CLOUD_API_TOKEN", "\"\"")
         buildConfigField("String", "CLOUD_CERT_SHA256", buildConfigString("captiveguard.cloudCertSha256"))
-        buildConfigField("String", "CLOUD_ACCOUNT_EMAIL", buildConfigString("captiveguard.cloudAccountEmail"))
+        buildConfigField("String", "CLOUD_ACCOUNT_EMAIL", "\"\"")
     }
 
     signingConfigs {
@@ -98,9 +98,16 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Convenience fallback for local development only; never embedded in release APKs.
+            buildConfigField("String", "CLOUD_API_TOKEN", buildConfigString("captiveguard.cloudApiToken"))
+            buildConfigField("String", "CLOUD_ACCOUNT_EMAIL", buildConfigString("captiveguard.cloudAccountEmail"))
+        }
         release {
             isDebuggable = false
             isMinifyEnabled = false
+            buildConfigField("String", "CLOUD_API_TOKEN", "\"\"")
+            buildConfigField("String", "CLOUD_ACCOUNT_EMAIL", "\"\"")
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("release")
             }

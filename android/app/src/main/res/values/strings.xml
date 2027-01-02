@@ -99,6 +99,19 @@
     <string name="perm_battery_optimization">Unrestricted Battery (prevents background sleep)</string>
     <string name="section_scanned_apps">Scanned Applications</string>
     <string name="section_device_owner">Device Owner</string>
+    <string name="section_cloud_pairing">Config Server Pairing</string>
+    <string name="status_token_configured">Keystore</string>
+    <string name="status_token_missing">No Token</string>
+    <string name="label_pairing_url">Server URL (HTTPS)</string>
+    <string name="label_pairing_token">Bearer Token</string>
+    <string name="label_pairing_cert">Cert SHA-256 (optional)</string>
+    <string name="label_pairing_email">Account Email (optional)</string>
+    <string name="label_pairing_payload">Pairing URI or JSON (optional)</string>
+    <string name="btn_import_pairing">Import &amp; Sync</string>
+    <string name="btn_save_pairing">Save &amp; Sync</string>
+    <string name="hint_pairing_note">Release builds do not embed the API token. Paste a pairing payload or fill the fields below; the token is sealed with Android Keystore.</string>
+    <string name="hint_pairing_locked">Pairing is locked by policy or managed MDM restrictions.</string>
+    <string name="hint_pairing_saved">Pairing saved securely and sync triggered</string>
     <string name="section_provisioning">Device Owner Provisioning</string>
     <string name="section_event_log">Event Log</string>
 

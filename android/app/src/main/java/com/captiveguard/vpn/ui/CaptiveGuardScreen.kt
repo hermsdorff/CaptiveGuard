@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.captiveguard.vpn.R
+import com.captiveguard.vpn.cloud.CloudEndpointConfig
 import com.captiveguard.vpn.data.CachedAppRating
 import com.captiveguard.vpn.data.CaptiveGuardSettings
 import com.captiveguard.vpn.data.EventLogEntry
@@ -64,12 +65,15 @@ fun CaptiveGuardScreen(
     permissions: GuardPermissionsState,
     hasAdminPin: Boolean,
     hasManagedRestrictions: Boolean,
+    cloudEndpointConfig: CloudEndpointConfig,
+    canEditCloudPairing: Boolean,
     adbCommand: String,
     validateConfig: (String) -> Result<Unit>,
     verifyAdminPin: (String) -> Boolean,
     onSetAdminPin: (String) -> Unit,
     onRemoveAdminPin: () -> Unit,
     onSaveSettings: (CaptiveGuardSettings) -> Unit,
+    onSaveCloudPairing: (CloudEndpointConfig) -> Result<Unit>,
     onConnectClick: () -> Unit,
     onDisconnectClick: () -> Unit,
     onIdentifyAccountClick: () -> Unit,
@@ -284,11 +288,14 @@ fun CaptiveGuardScreen(
                     adbCommand = adbCommand,
                     isPolicyReadOnly = status.isPolicyReadOnly,
                     canSelfDeprovision = status.canSelfDeprovision,
+                    cloudEndpointConfig = cloudEndpointConfig,
+                    canEditCloudPairing = canEditCloudPairing,
                     hasAdminPin = hasAdminPin,
                     isAdminUnlocked = isAdminUnlocked,
                     logs = logs,
                     onReapplyPolicies = onReapplyPolicies,
                     onSelfDeprovision = onSelfDeprovision,
+                    onSaveCloudPairing = onSaveCloudPairing,
                     onSetAdminPin = {
                         onSetAdminPin(it)
                         isAdminUnlocked = true

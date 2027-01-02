@@ -26,7 +26,9 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.captiveguard.vpn.admin.DeviceOwnerController
 import com.captiveguard.vpn.appguard.CaptiveGuardAccessibilityService
 import com.captiveguard.vpn.appguard.UsageStatsForegroundPoller
+import com.captiveguard.vpn.cloud.CloudEndpointConfig
 import com.captiveguard.vpn.data.RatingStatus
+import com.captiveguard.vpn.data.SettingsRepository
 import com.captiveguard.vpn.service.CaptiveGuardMonitorService
 import com.captiveguard.vpn.ui.CaptiveGuardScreen
 import com.captiveguard.vpn.ui.tabs.GuardPermissionsState
@@ -37,6 +39,7 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var app: CaptiveGuardApp
     private var hasAdminPinState by mutableStateOf(false)
+    private var cloudEndpointConfigState by mutableStateOf(CloudEndpointConfig())
     private var permissionsState by mutableStateOf(
         GuardPermissionsState(false, false, false, false, false)
     )
@@ -91,6 +94,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         app = applicationContext as CaptiveGuardApp
         hasAdminPinState = app.settingsRepository.hasAdminPin()
+        cloudEndpointConfigState = app.settingsRepository.getCloudEndpointConfig()
         refreshPermissions()
         CaptiveGuardMonitorService.start(this)
 
@@ -109,6 +113,13 @@ class MainActivity : ComponentActivity() {
                 val ratings by app.ratingCacheRepository.entries.collectAsState()
                 val logs by app.eventLogStore.entries.collectAsState()
 
+                val hasManaged = app.settingsRepository.hasManagedRestrictions()
+                val canEditPairing = SettingsRepository.canEditCloudPairing(
+                    hasManagedRestrictions = hasManaged,
+                    hasCloudToken = cloudEndpointConfigState.hasToken,
+                    isPolicyReadOnly = status.isPolicyReadOnly
+                )
+
                 CaptiveGuardScreen(
                     settings = settings,
                     status = status,
@@ -116,7 +127,9 @@ class MainActivity : ComponentActivity() {
                     logs = logs,
                     permissions = permissionsState,
                     hasAdminPin = hasAdminPinState,
-                    hasManagedRestrictions = app.settingsRepository.hasManagedRestrictions(),
+                    hasManagedRestrictions = hasManaged,
+                    cloudEndpointConfig = cloudEndpointConfigState,
+                    canEditCloudPairing = canEditPairing,
                     adbCommand = app.deviceOwnerController.getProvisioningAdbCommand(),
                     validateConfig = { raw -> app.wireGuardTunnelController.validateConfig(raw).map { } },
                     verifyAdminPin = { pin -> app.settingsRepository.verifyAdminPin(pin) },
@@ -135,6 +148,12 @@ class MainActivity : ComponentActivity() {
                                 saved,
                                 hasSyncedAccount = app.settingsRepository.hasSyncedCloudConfig()
                             )
+                        }
+                    },
+                    onSaveCloudPairing = { candidate ->
+                        app.settingsRepository.savePairedCloudConfig(candidate).map {
+                            cloudEndpointConfigState = app.settingsRepository.getCloudEndpointConfig()
+                            CaptiveGuardMonitorService.start(this, CaptiveGuardMonitorService.ACTION_SYNC_CLOUD_CONFIG)
                         }
                     },
                     onConnectClick = { requestVpnAndConnect() },
@@ -217,6 +236,7 @@ class MainActivity : ComponentActivity() {
         isActivityResumed = true
         app.settingsRepository.reload()
         hasAdminPinState = app.settingsRepository.hasAdminPin()
+        cloudEndpointConfigState = app.settingsRepository.getCloudEndpointConfig()
         val hb = app.serviceHeartbeatStore.heartbeat.value
         val isOwner = app.deviceOwnerController.isDeviceOwner()
         app.runtimeStatusHolder.update { current ->

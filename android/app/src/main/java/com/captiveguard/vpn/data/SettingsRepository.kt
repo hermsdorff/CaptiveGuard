@@ -15,16 +15,45 @@ import java.util.Base64
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
-class SettingsRepository(private val context: Context) {
+class SettingsRepository(
+    private val context: Context,
+    private val secretCipher: SecretCipher = KeystoreSecretCipher()
+) {
 
     private val prefs: SharedPreferences =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    init {
+        migrateLegacyWireGuardConfig()
+    }
 
     private val _settings = MutableStateFlow(loadSettings())
     val settings: StateFlow<CaptiveGuardSettings> = _settings.asStateFlow()
 
     fun reload() {
+        migrateLegacyWireGuardConfig()
         _settings.value = loadSettings()
+    }
+
+    private fun migrateLegacyWireGuardConfig() {
+        WireGuardSecretMigrator.migrateIfNeeded(
+            readLegacy = {
+                if (prefs.contains(KEY_WG_CONFIG)) prefs.getString(KEY_WG_CONFIG, "") else null
+            },
+            readEncrypted = {
+                prefs.getString(KEY_WG_CONFIG_ENC, null)
+            },
+            writeEncryptedAndClearLegacy = { encrypted ->
+                prefs.edit()
+                    .putString(KEY_WG_CONFIG_ENC, encrypted)
+                    .remove(KEY_WG_CONFIG)
+                    .apply()
+            },
+            clearLegacyOnly = {
+                prefs.edit().remove(KEY_WG_CONFIG).apply()
+            },
+            cipher = secretCipher
+        )
     }
 
     fun updateSettings(transform: (CaptiveGuardSettings) -> CaptiveGuardSettings): CaptiveGuardSettings {
@@ -36,8 +65,18 @@ class SettingsRepository(private val context: Context) {
             playStoreCountry = next.playStoreCountry.trim().ifEmpty { "BR" },
             playStoreLanguage = next.playStoreLanguage.trim().ifEmpty { "pt_BR" }
         )
-        prefs.edit()
-            .putString(KEY_WG_CONFIG, normalized.wireGuardConfigRaw)
+        val editor = prefs.edit()
+        if (normalized.wireGuardConfigRaw.isBlank()) {
+            editor.remove(KEY_WG_CONFIG_ENC).remove(KEY_WG_CONFIG)
+        } else {
+            val encrypted = runCatching { secretCipher.encrypt(normalized.wireGuardConfigRaw) }.getOrNull()
+            if (encrypted != null) {
+                editor.putString(KEY_WG_CONFIG_ENC, encrypted).remove(KEY_WG_CONFIG)
+            } else {
+                editor.putString(KEY_WG_CONFIG, normalized.wireGuardConfigRaw)
+            }
+        }
+        editor
             .putString(KEY_VPN_HOST, normalized.vpnHost)
             .putString(KEY_WG_GW, normalized.wgGatewayIp)
             .putBoolean(KEY_ALLOW_MANUAL_STOP, normalized.allowManualStop)
@@ -58,15 +97,82 @@ class SettingsRepository(private val context: Context) {
         return _settings.value
     }
 
+    fun getPairedCloudConfig(): CloudEndpointConfig {
+        val url = prefs.getString(KEY_PAIRED_CLOUD_URL, "").orEmpty().trim()
+        val encryptedToken = prefs.getString(KEY_PAIRED_CLOUD_TOKEN_ENC, "").orEmpty()
+        val token = if (encryptedToken.isNotBlank()) {
+            secretCipher.decrypt(encryptedToken).orEmpty().trim()
+        } else {
+            ""
+        }
+        val certSha = prefs.getString(KEY_PAIRED_CLOUD_CERT_SHA256, "").orEmpty().trim()
+        val email = prefs.getString(KEY_PAIRED_CLOUD_EMAIL, "").orEmpty().trim().lowercase()
+        return CloudEndpointConfig(
+            url = url,
+            apiToken = token,
+            certSha256 = certSha,
+            accountEmailOverride = email
+        )
+    }
+
+    fun hasPairedCloudConfig(): Boolean {
+        val paired = getPairedCloudConfig()
+        return paired.isConfigured && paired.hasToken
+    }
+
+    fun savePairedCloudConfig(config: CloudEndpointConfig): Result<CloudEndpointConfig> {
+        val url = config.url.trim()
+        val token = config.apiToken.trim()
+        if (!url.startsWith("https://", ignoreCase = true)) {
+            return Result.failure(IllegalArgumentException("Config server URL must use https://"))
+        }
+        if (token.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Cloud API token cannot be empty"))
+        }
+        val encryptedToken = runCatching { secretCipher.encrypt(token) }.getOrElse { err ->
+            return Result.failure(err)
+        }
+        val certSha = config.certSha256.trim()
+        val email = config.accountEmailOverride.trim().lowercase()
+        prefs.edit()
+            .putString(KEY_PAIRED_CLOUD_URL, url)
+            .putString(KEY_PAIRED_CLOUD_TOKEN_ENC, encryptedToken)
+            .putString(KEY_PAIRED_CLOUD_CERT_SHA256, certSha)
+            .putString(KEY_PAIRED_CLOUD_EMAIL, email)
+            .apply()
+        return Result.success(
+            CloudEndpointConfig(
+                url = url,
+                apiToken = token,
+                certSha256 = certSha,
+                accountEmailOverride = email
+            )
+        )
+    }
+
+    fun clearPairedCloudConfig() {
+        prefs.edit()
+            .remove(KEY_PAIRED_CLOUD_URL)
+            .remove(KEY_PAIRED_CLOUD_TOKEN_ENC)
+            .remove(KEY_PAIRED_CLOUD_CERT_SHA256)
+            .remove(KEY_PAIRED_CLOUD_EMAIL)
+            .apply()
+    }
+
     fun getCloudEndpointConfig(): CloudEndpointConfig {
         val restrictions = readManagedRestrictions()
+        val paired = getPairedCloudConfig()
         val url = restrictions?.getString("cloud_config_url")?.takeIf { it.isNotBlank() }
+            ?: paired.url.takeIf { it.isNotBlank() }
             ?: BuildConfig.CLOUD_CONFIG_URL
         val token = restrictions?.getString("cloud_api_token")?.takeIf { it.isNotBlank() }
+            ?: paired.apiToken.takeIf { it.isNotBlank() }
             ?: BuildConfig.CLOUD_API_TOKEN
         val certSha = restrictions?.getString("cloud_cert_sha256")?.takeIf { it.isNotBlank() }
+            ?: paired.certSha256.takeIf { it.isNotBlank() }
             ?: BuildConfig.CLOUD_CERT_SHA256
         val emailOverride = restrictions?.getString("cloud_account_email")?.takeIf { it.isNotBlank() }
+            ?: paired.accountEmailOverride.takeIf { it.isNotBlank() }
             ?: BuildConfig.CLOUD_ACCOUNT_EMAIL
         return CloudEndpointConfig(
             url = url.trim(),
@@ -121,9 +227,18 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
+    private fun loadWireGuardConfigRaw(): String {
+        val encrypted = prefs.getString(KEY_WG_CONFIG_ENC, null)
+        if (!encrypted.isNullOrBlank()) {
+            val decrypted = secretCipher.decrypt(encrypted)
+            if (decrypted != null) return decrypted
+        }
+        return prefs.getString(KEY_WG_CONFIG, "") ?: ""
+    }
+
     private fun loadSettings(): CaptiveGuardSettings {
         val base = CaptiveGuardSettings(
-            wireGuardConfigRaw = prefs.getString(KEY_WG_CONFIG, "") ?: "",
+            wireGuardConfigRaw = loadWireGuardConfigRaw(),
             vpnHost = prefs.getString(KEY_VPN_HOST, "") ?: "",
             wgGatewayIp = prefs.getString(KEY_WG_GW, "") ?: "",
             allowManualStop = prefs.getBoolean(KEY_ALLOW_MANUAL_STOP, false),
@@ -248,8 +363,19 @@ class SettingsRepository(private val context: Context) {
     }
 
     companion object {
+        fun canEditCloudPairing(
+            hasManagedRestrictions: Boolean,
+            hasCloudToken: Boolean,
+            isPolicyReadOnly: Boolean
+        ): Boolean = !hasManagedRestrictions && (!hasCloudToken || !isPolicyReadOnly)
+
         private const val PREFS_NAME = "captiveguard_prefs"
         private const val KEY_WG_CONFIG = "wireguard_config_raw"
+        private const val KEY_WG_CONFIG_ENC = "wireguard_config_enc"
+        private const val KEY_PAIRED_CLOUD_URL = "paired_cloud_config_url"
+        private const val KEY_PAIRED_CLOUD_TOKEN_ENC = "paired_cloud_api_token_enc"
+        private const val KEY_PAIRED_CLOUD_CERT_SHA256 = "paired_cloud_cert_sha256"
+        private const val KEY_PAIRED_CLOUD_EMAIL = "paired_cloud_account_email"
         private const val KEY_VPN_HOST = "vpn_host"
         private const val KEY_WG_GW = "wg_gateway_ip"
         private const val KEY_ALLOW_MANUAL_STOP = "allow_manual_stop"

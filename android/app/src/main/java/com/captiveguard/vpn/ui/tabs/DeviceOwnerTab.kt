@@ -50,10 +50,13 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.captiveguard.vpn.R
+import com.captiveguard.vpn.cloud.CloudEndpointConfig
+import com.captiveguard.vpn.cloud.CloudPairingParser
 import com.captiveguard.vpn.data.DeviceOwnerStatus
 import com.captiveguard.vpn.data.EventCategory
 import com.captiveguard.vpn.data.EventLogEntry
 import com.captiveguard.vpn.ui.components.BooleanStatusRow
+import com.captiveguard.vpn.ui.components.KeyValueRow
 import com.captiveguard.vpn.ui.components.SectionCard
 import com.captiveguard.vpn.ui.components.SingleLineButton
 import com.captiveguard.vpn.ui.components.SingleLineOutlinedButton
@@ -66,11 +69,14 @@ fun DeviceOwnerTab(
     adbCommand: String,
     isPolicyReadOnly: Boolean,
     canSelfDeprovision: Boolean,
+    cloudEndpointConfig: CloudEndpointConfig,
+    canEditCloudPairing: Boolean,
     hasAdminPin: Boolean,
     isAdminUnlocked: Boolean,
     logs: List<EventLogEntry>,
     onReapplyPolicies: () -> Unit,
     onSelfDeprovision: () -> Unit,
+    onSaveCloudPairing: (CloudEndpointConfig) -> Result<Unit>,
     onSetAdminPin: (String) -> Unit,
     onRemoveAdminPin: () -> Unit,
     onRequestUnlock: () -> Unit,
@@ -85,6 +91,14 @@ fun DeviceOwnerTab(
     var showDeprovisionDialog by remember { mutableStateOf(false) }
     var selectedCategory by remember { mutableStateOf<EventCategory?>(null) }
 
+    var pairingPayload by remember { mutableStateOf("") }
+    var pairingUrl by remember(cloudEndpointConfig.url) { mutableStateOf(cloudEndpointConfig.url) }
+    var pairingToken by remember { mutableStateOf("") }
+    var pairingCert by remember(cloudEndpointConfig.certSha256) { mutableStateOf(cloudEndpointConfig.certSha256) }
+    var pairingEmail by remember(cloudEndpointConfig.accountEmailOverride) { mutableStateOf(cloudEndpointConfig.accountEmailOverride) }
+    var pairingFeedback by remember { mutableStateOf<String?>(null) }
+    var pairingError by remember { mutableStateOf<String?>(null) }
+
     val filteredLogs = remember(logs, selectedCategory) {
         if (selectedCategory == null) logs else logs.filter { it.category == selectedCategory }
     }
@@ -92,6 +106,7 @@ fun DeviceOwnerTab(
     val pinSavedText = stringResource(R.string.hint_pin_saved)
     val pinRemovedText = stringResource(R.string.hint_pin_removed)
     val pinTooShortText = stringResource(R.string.hint_pin_too_short)
+    val pairingSavedText = stringResource(R.string.hint_pairing_saved)
 
     Column(
         modifier = Modifier
@@ -162,6 +177,128 @@ fun DeviceOwnerTab(
                     style = MaterialTheme.typography.bodySmall,
                     color = ext.mutedText
                 )
+            }
+        }
+
+        // Cloud config server pairing card (token stored encrypted via Android Keystore)
+        SectionCard(
+            title = stringResource(R.string.section_cloud_pairing),
+            icon = Icons.Default.Key,
+            trailing = {
+                StatusPill(
+                    text = if (cloudEndpointConfig.hasToken) {
+                        stringResource(R.string.status_token_configured)
+                    } else {
+                        stringResource(R.string.status_token_missing)
+                    },
+                    backgroundColor = if (cloudEndpointConfig.hasToken) ext.successContainer else ext.warningContainer,
+                    textColor = if (cloudEndpointConfig.hasToken) ext.success else ext.warning
+                )
+            }
+        ) {
+            KeyValueRow(
+                label = stringResource(R.string.label_pairing_url),
+                value = cloudEndpointConfig.url.ifBlank { stringResource(R.string.label_account_not_set) },
+                monospace = cloudEndpointConfig.url.isNotBlank()
+            )
+            if (!canEditCloudPairing) {
+                Text(
+                    text = stringResource(R.string.hint_pairing_locked),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ext.mutedText
+                )
+            } else {
+                Text(
+                    text = stringResource(R.string.hint_pairing_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ext.mutedText
+                )
+                OutlinedTextField(
+                    value = pairingPayload,
+                    onValueChange = { pairingPayload = it; pairingError = null; pairingFeedback = null },
+                    label = { Text(stringResource(R.string.label_pairing_payload)) },
+                    placeholder = { Text("captiveguard://pair?url=https%3A%2F%2F...&token=...") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                SingleLineOutlinedButton(
+                    text = stringResource(R.string.btn_import_pairing),
+                    onClick = {
+                        CloudPairingParser.parse(pairingPayload)
+                            .onSuccess { parsed ->
+                                onSaveCloudPairing(parsed)
+                                    .onSuccess {
+                                        pairingPayload = ""
+                                        pairingToken = ""
+                                        pairingError = null
+                                        pairingFeedback = pairingSavedText
+                                    }
+                                    .onFailure { err ->
+                                        pairingError = err.message
+                                        pairingFeedback = null
+                                    }
+                            }
+                            .onFailure { err ->
+                                pairingError = err.message
+                                pairingFeedback = null
+                            }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                HorizontalDivider(color = ext.dividerSoft)
+                OutlinedTextField(
+                    value = pairingUrl,
+                    onValueChange = { pairingUrl = it; pairingError = null; pairingFeedback = null },
+                    label = { Text(stringResource(R.string.label_pairing_url)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = pairingToken,
+                    onValueChange = { pairingToken = it; pairingError = null; pairingFeedback = null },
+                    label = { Text(stringResource(R.string.label_pairing_token)) },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = pairingCert,
+                    onValueChange = { pairingCert = it; pairingError = null; pairingFeedback = null },
+                    label = { Text(stringResource(R.string.label_pairing_cert)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = pairingEmail,
+                    onValueChange = { pairingEmail = it; pairingError = null; pairingFeedback = null },
+                    label = { Text(stringResource(R.string.label_pairing_email)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                SingleLineButton(
+                    text = stringResource(R.string.btn_save_pairing),
+                    onClick = {
+                        val candidate = CloudEndpointConfig(
+                            url = pairingUrl.trim(),
+                            apiToken = pairingToken.trim(),
+                            certSha256 = pairingCert.trim(),
+                            accountEmailOverride = pairingEmail.trim()
+                        )
+                        onSaveCloudPairing(candidate)
+                            .onSuccess {
+                                pairingToken = ""
+                                pairingError = null
+                                pairingFeedback = pairingSavedText
+                            }
+                            .onFailure { err ->
+                                pairingError = err.message
+                                pairingFeedback = null
+                            }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                pairingError?.let { Text(it, color = ext.danger, style = MaterialTheme.typography.bodySmall) }
+                pairingFeedback?.let { Text(it, color = ext.success, style = MaterialTheme.typography.bodySmall) }
             }
         }
 

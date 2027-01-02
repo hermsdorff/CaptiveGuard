@@ -26,6 +26,9 @@ data class CloudEndpointConfig(
 ) {
     val isConfigured: Boolean
         get() = url.isNotBlank()
+
+    val hasToken: Boolean
+        get() = apiToken.isNotBlank()
 }
 
 sealed class CloudSyncResult {
