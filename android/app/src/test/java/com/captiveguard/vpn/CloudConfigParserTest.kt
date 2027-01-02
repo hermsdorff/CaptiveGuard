@@ -140,4 +140,32 @@ class CloudConfigParserTest {
             CloudConfigSyncClient.normalizeFingerprint("AA:BB:CC DD")
         )
     }
+
+    @Test
+    fun allowSelfDeprovisionRequiresStrictBooleanTrueAndIsNotSticky() {
+        // Omitted -> false
+        val omitted = CloudConfigParser.parse("""{"allow_manual_stop": false}""").getOrThrow()
+        assertFalse(omitted.allowSelfDeprovision)
+        assertFalse(omitted.applyTo(CaptiveGuardSettings()).allowSelfDeprovision)
+
+        // Strict boolean true -> true
+        val enabled = CloudConfigParser.parse("""{"allow_self_deprovision": true}""").getOrThrow()
+        assertTrue(enabled.allowSelfDeprovision)
+        val mergedEnabled = enabled.applyTo(CaptiveGuardSettings())
+        assertTrue(mergedEnabled.allowSelfDeprovision)
+
+        // Omitting on subsequent sync resets back to false (not sticky)
+        val mergedResetOmitted = omitted.applyTo(mergedEnabled)
+        assertFalse(mergedResetOmitted.allowSelfDeprovision)
+
+        // Explicit false resets back to false
+        val disabled = CloudConfigParser.parse("""{"allow_self_deprovision": false}""").getOrThrow()
+        assertFalse(disabled.applyTo(mergedEnabled).allowSelfDeprovision)
+
+        // Non-boolean values evaluate to false
+        val stringTrue = CloudConfigParser.parse("""{"allow_self_deprovision": "true"}""").getOrThrow()
+        assertFalse(stringTrue.allowSelfDeprovision)
+        val numericOne = CloudConfigParser.parse("""{"allow_self_deprovision": 1}""").getOrThrow()
+        assertFalse(numericOne.allowSelfDeprovision)
+    }
 }

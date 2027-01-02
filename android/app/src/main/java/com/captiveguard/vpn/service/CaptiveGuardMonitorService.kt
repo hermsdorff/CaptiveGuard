@@ -17,6 +17,7 @@ import androidx.lifecycle.lifecycleScope
 import com.captiveguard.vpn.CaptiveGuardApp
 import com.captiveguard.vpn.MainActivity
 import com.captiveguard.vpn.R
+import com.captiveguard.vpn.admin.DeviceOwnerController
 import com.captiveguard.vpn.admin.ProvisioningPolicyResolver
 import com.captiveguard.vpn.appguard.PackageInstallMonitor
 import com.captiveguard.vpn.appguard.UsageStatsForegroundPoller
@@ -55,9 +56,30 @@ class CaptiveGuardMonitorService : LifecycleService() {
 
     override fun onCreate() {
         super.onCreate()
+        isRunningInProcess = true
         app = applicationContext as CaptiveGuardApp
         usagePoller = UsageStatsForegroundPoller(this)
         installMonitor = PackageInstallMonitor(this, app.appGuardCoordinator, lifecycleScope)
+
+        val unexpectedDeath = app.serviceHeartbeatStore.recordServiceStart(
+            pid = android.os.Process.myPid(),
+            reason = "onCreate"
+        )
+        if (unexpectedDeath) {
+            app.eventLogStore.add(
+                EventCategory.APP_GUARD,
+                "Monitor service recovered after unexpected previous process termination (count=${app.serviceHeartbeatStore.heartbeat.value.unexpectedRestartCount})"
+            )
+        }
+        app.runtimeStatusHolder.update { current ->
+            val hb = app.serviceHeartbeatStore.heartbeat.value
+            current.copy(
+                monitorServiceRunning = true,
+                serviceHeartbeat = hb,
+                lastScanEpochMs = maxOf(current.lastScanEpochMs, hb.lastScanEpochMs)
+            )
+        }
+        AppGuardWorkScheduler.ensurePeriodicScheduled(this)
 
         startAsForeground(buildStatusNotification(getString(R.string.notif_initializing)))
         app.networkProbe.start()
@@ -71,12 +93,30 @@ class CaptiveGuardMonitorService : LifecycleService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
-        when (intent?.action) {
+        val action = intent?.action
+        if (intent == null) {
+            app.serviceHeartbeatStore.recordStartReason("START_STICKY_RESTART")
+            app.eventLogStore.add(EventCategory.APP_GUARD, "Monitor service restarted by system (START_STICKY)")
+        } else if (action == ACTION_BOOT_START ||
+            action == ACTION_WORK_WAKEUP ||
+            action == ACTION_TASK_REMOVED_RESTART
+        ) {
+            app.serviceHeartbeatStore.recordStartReason(action)
+        }
+        when (action) {
             ACTION_MANUAL_CONNECT -> handleManualConnect()
             ACTION_MANUAL_DISCONNECT -> handleManualDisconnect()
             ACTION_SCAN_APPS_NOW -> {
                 lifecycleScope.launch(Dispatchers.IO) {
                     app.appGuardCoordinator.scanAllInstalledApps(forceRefresh = true)
+                }
+            }
+            ACTION_CHECK_PACKAGE -> {
+                val pkg = intent?.getStringExtra(EXTRA_PACKAGE_NAME).orEmpty()
+                if (pkg.isNotBlank()) {
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        app.appGuardCoordinator.onPackageAddedOrFinished(pkg)
+                    }
                 }
             }
             ACTION_REAPPLY_POLICIES -> {
@@ -92,11 +132,74 @@ class CaptiveGuardMonitorService : LifecycleService() {
                     syncCloudConfigNow(forceConditional = false)
                 }
             }
+            ACTION_SELF_DEPROVISION -> {
+                lifecycleScope.launch(Dispatchers.IO) {
+                    handleSelfDeprovision()
+                }
+            }
         }
         return START_STICKY
     }
 
+    private suspend fun handleSelfDeprovision() {
+        val settings = app.settingsRepository.settings.value
+        val allowed = DeviceOwnerController.canSelfDeprovision(
+            allowSelfDeprovision = settings.allowSelfDeprovision,
+            hasSyncedCloudConfig = app.settingsRepository.hasSyncedCloudConfig(),
+            isDeviceOwner = app.deviceOwnerController.isDeviceOwner()
+        )
+        if (!allowed) {
+            app.eventLogStore.add(
+                EventCategory.DEVICE_OWNER,
+                "Self-deprovisioning rejected: not explicitly enabled in synced user profile JSON"
+            )
+            return
+        }
+
+        app.eventLogStore.add(EventCategory.DEVICE_OWNER, "Starting Device Owner self-deprovisioning...")
+        app.wireGuardTunnelController.bringDown()
+        val result = app.deviceOwnerController.selfDeprovision()
+        if (result.success) {
+            app.eventLogStore.add(EventCategory.DEVICE_OWNER, "Device Owner removed successfully")
+        } else {
+            val detail = result.errorMessage?.let { " ($it)" } ?: ""
+            app.eventLogStore.add(
+                EventCategory.DEVICE_OWNER,
+                "Device Owner removal failed; stillDeviceOwner=${result.stillDeviceOwner}$detail"
+            )
+        }
+        val doStatus = app.deviceOwnerController.getStatusSummary()
+        app.runtimeStatusHolder.update { current ->
+            current.copy(
+                deviceOwnerStatus = doStatus,
+                killSwitchActive = false,
+                vpnTunnelUp = false,
+                canSelfDeprovision = DeviceOwnerController.canSelfDeprovision(
+                    allowSelfDeprovision = app.settingsRepository.settings.value.allowSelfDeprovision,
+                    hasSyncedCloudConfig = app.settingsRepository.hasSyncedCloudConfig(),
+                    isDeviceOwner = doStatus.isDeviceOwner
+                ),
+                isPolicyReadOnly = app.settingsRepository.isPolicyReadOnly(doStatus.isDeviceOwner)
+            )
+        }
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        app.eventLogStore.add(EventCategory.APP_GUARD, "App removed from Recents; keeping monitor service alive")
+        runCatching { start(applicationContext, ACTION_TASK_REMOVED_RESTART) }
+        AppGuardWorkScheduler.enqueueExpeditedCheck(applicationContext, "task_removed")
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
+        isRunningInProcess = false
+        app.serviceHeartbeatStore.recordServiceDestroy()
+        app.runtimeStatusHolder.update { current ->
+            current.copy(
+                monitorServiceRunning = false,
+                serviceHeartbeat = app.serviceHeartbeatStore.heartbeat.value
+            )
+        }
         watchdogJob?.cancel()
         foregroundPollJob?.cancel()
         periodicScanJob?.cancel()
@@ -156,8 +259,9 @@ class CaptiveGuardMonitorService : LifecycleService() {
 
     private suspend fun executeWatchdogTick(): Long {
         val settings = app.settingsRepository.settings.value
-        val snapshot = app.networkProbe.getSnapshot()
-        val physicalNetwork = app.networkProbe.getCurrentPhysicalNetwork()
+        val networkState = app.networkProbe.getState()
+        val snapshot = networkState.snapshot
+        val physicalNetwork = networkState.physicalNetwork
         val nowSeconds = SystemClock.elapsedRealtime() / 1000L
 
         if (snapshot.signature != lastNetworkSignature) {
@@ -170,15 +274,15 @@ class CaptiveGuardMonitorService : LifecycleService() {
                 val desc = if (snapshot.ssid.isNotEmpty()) snapshot.ssid else snapshot.transport.name
                 app.eventLogStore.add(
                     EventCategory.NETWORK,
-                    "Network changed ($previousTransport -> ${snapshot.transport}): $desc (gw=${snapshot.defaultGatewayIpv4.ifEmpty { "-" }})"
+                    "Network changed ($previousTransport -> ${snapshot.transport}): $desc (gw=${snapshot.defaultGatewayIpv4.ifEmpty { "-" }}, isValidated=${snapshot.isValidated}, captive=${snapshot.hasCaptivePortal})"
                 )
             } else {
                 app.eventLogStore.add(EventCategory.NETWORK, "No active physical network")
             }
         }
 
-        // Probe corporate network (`VPN_HOST`) if we don't yet have a resolved answer for this network.
-        if (snapshot.hasNetwork && cachedCorporateProbe == null) {
+        // Probe corporate network (`VPN_HOST`) only on validated networks when we don't yet have a resolved answer.
+        if (snapshot.hasNetwork && snapshot.isValidated && cachedCorporateProbe == null) {
             val probe = app.networkProbe.checkCorporateNetwork(
                 vpnHost = settings.vpnHost,
                 snapshot = snapshot,
@@ -192,7 +296,7 @@ class CaptiveGuardMonitorService : LifecycleService() {
                 if (probe.isCorporate) {
                     app.eventLogStore.add(
                         EventCategory.NETWORK,
-                        "Corporate network detected (VPN_HOST=${settings.vpnHost}); keeping WireGuard disabled"
+                        "Corporate network detected (VPN_HOST=${settings.vpnHost}, isValidated=${snapshot.isValidated}); keeping WireGuard disabled"
                     )
                 }
             }
@@ -212,7 +316,9 @@ class CaptiveGuardMonitorService : LifecycleService() {
                 hasNetwork = snapshot.hasNetwork,
                 signature = snapshot.signature,
                 ssid = snapshot.ssid,
-                hasCaptivePortal = snapshot.hasCaptivePortal
+                hasCaptivePortal = snapshot.hasCaptivePortal,
+                isValidated = snapshot.isValidated,
+                transport = snapshot.transport
             ),
             nowSeconds = nowSeconds,
             allowManualStop = settings.allowManualStop,
@@ -222,7 +328,7 @@ class CaptiveGuardMonitorService : LifecycleService() {
             corporateProbeResult = cachedCorporateProbe
         )
 
-        if (decision.needCorporateRecheck && snapshot.hasNetwork) {
+        if (decision.needCorporateRecheck && snapshot.hasNetwork && snapshot.isValidated) {
             val probe = app.networkProbe.checkCorporateNetwork(
                 vpnHost = settings.vpnHost,
                 snapshot = snapshot,
@@ -280,6 +386,8 @@ class CaptiveGuardMonitorService : LifecycleService() {
         val doStatus = app.deviceOwnerController.getStatusSummary()
         val resolvedAccount = app.googleAccountResolver.resolveAccountEmail()
 
+        app.serviceHeartbeatStore.recordHeartbeat()
+        val latestHeartbeat = app.serviceHeartbeatStore.heartbeat.value
         app.runtimeStatusHolder.update { current ->
             current.copy(
                 policyState = decision.state,
@@ -302,7 +410,15 @@ class CaptiveGuardMonitorService : LifecycleService() {
                 detectedGoogleAccount = resolvedAccount,
                 lastCloudSyncEpochMs = app.settingsRepository.getLastCloudSyncEpochMs(),
                 lastCloudSyncStatus = lastCloudSyncStatusText,
-                isPolicyReadOnly = app.settingsRepository.isPolicyReadOnly(doStatus.isDeviceOwner)
+                isPolicyReadOnly = app.settingsRepository.isPolicyReadOnly(doStatus.isDeviceOwner),
+                monitorServiceRunning = true,
+                serviceHeartbeat = latestHeartbeat,
+                lastScanEpochMs = maxOf(current.lastScanEpochMs, latestHeartbeat.lastScanEpochMs),
+                canSelfDeprovision = DeviceOwnerController.canSelfDeprovision(
+                    allowSelfDeprovision = settings.allowSelfDeprovision,
+                    hasSyncedCloudConfig = app.settingsRepository.hasSyncedCloudConfig(),
+                    isDeviceOwner = doStatus.isDeviceOwner
+                )
             )
         }
 
@@ -406,12 +522,18 @@ class CaptiveGuardMonitorService : LifecycleService() {
                         app.wireGuardTunnelController.refreshEndpoint(updated.wireGuardConfigRaw, resolvedIp)
                     }
                     app.runtimeStatusHolder.update {
+                        val isOwner = app.deviceOwnerController.isDeviceOwner()
                         it.copy(
                             isSyncingCloud = false,
                             lastCloudSyncEpochMs = nowMs,
                             lastCloudSyncStatus = lastCloudSyncStatusText,
                             detectedGoogleAccount = account,
-                            isPolicyReadOnly = app.settingsRepository.isPolicyReadOnly(app.deviceOwnerController.isDeviceOwner())
+                            isPolicyReadOnly = app.settingsRepository.isPolicyReadOnly(isOwner),
+                            canSelfDeprovision = DeviceOwnerController.canSelfDeprovision(
+                                allowSelfDeprovision = updated.allowSelfDeprovision,
+                                hasSyncedCloudConfig = true,
+                                isDeviceOwner = isOwner
+                            )
                         )
                     }
                     return
@@ -544,16 +666,33 @@ class CaptiveGuardMonitorService : LifecycleService() {
         private const val NOTIFICATION_ID = 1001
         private const val SCAN_INTERVAL_MS = 15L * 60L * 1000L
 
+        @Volatile
+        var isRunningInProcess: Boolean = false
+
         const val ACTION_START = "com.captiveguard.vpn.action.START"
+        const val ACTION_BOOT_START = "com.captiveguard.vpn.action.BOOT_START"
+        const val ACTION_WORK_WAKEUP = "com.captiveguard.vpn.action.WORK_WAKEUP"
+        const val ACTION_TASK_REMOVED_RESTART = "com.captiveguard.vpn.action.TASK_REMOVED_RESTART"
+        const val ACTION_CHECK_PACKAGE = "com.captiveguard.vpn.action.CHECK_PACKAGE"
+        const val EXTRA_PACKAGE_NAME = "com.captiveguard.vpn.extra.PACKAGE_NAME"
         const val ACTION_MANUAL_CONNECT = "com.captiveguard.vpn.action.MANUAL_CONNECT"
         const val ACTION_MANUAL_DISCONNECT = "com.captiveguard.vpn.action.MANUAL_DISCONNECT"
         const val ACTION_SCAN_APPS_NOW = "com.captiveguard.vpn.action.SCAN_APPS_NOW"
         const val ACTION_REAPPLY_POLICIES = "com.captiveguard.vpn.action.REAPPLY_POLICIES"
         const val ACTION_SYNC_CLOUD_CONFIG = "com.captiveguard.vpn.action.SYNC_CLOUD_CONFIG"
+        const val ACTION_SELF_DEPROVISION = "com.captiveguard.vpn.action.SELF_DEPROVISION"
 
         fun start(context: Context, action: String = ACTION_START) {
             val intent = Intent(context, CaptiveGuardMonitorService::class.java).apply {
                 this.action = action
+            }
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun startCheckPackage(context: Context, packageName: String) {
+            val intent = Intent(context, CaptiveGuardMonitorService::class.java).apply {
+                this.action = ACTION_CHECK_PACKAGE
+                putExtra(EXTRA_PACKAGE_NAME, packageName)
             }
             ContextCompat.startForegroundService(context, intent)
         }

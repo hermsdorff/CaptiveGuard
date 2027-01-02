@@ -14,7 +14,9 @@ import com.captiveguard.vpn.data.EventCategory
 import com.captiveguard.vpn.data.EventLogStore
 import com.captiveguard.vpn.data.RatingCacheRepository
 import com.captiveguard.vpn.data.RuntimeStatusHolder
+import com.captiveguard.vpn.data.ServiceHeartbeatStore
 import com.captiveguard.vpn.data.SettingsRepository
+import com.captiveguard.vpn.service.AppGuardWorkScheduler
 import com.captiveguard.vpn.service.CaptiveGuardMonitorService
 import com.captiveguard.vpn.vpn.NetworkProbe
 import com.captiveguard.vpn.vpn.WireGuardTunnelController
@@ -29,6 +31,8 @@ class CaptiveGuardApp : Application() {
     lateinit var eventLogStore: EventLogStore
         private set
     lateinit var runtimeStatusHolder: RuntimeStatusHolder
+        private set
+    lateinit var serviceHeartbeatStore: ServiceHeartbeatStore
         private set
     lateinit var deviceOwnerController: DeviceOwnerController
         private set
@@ -55,7 +59,20 @@ class CaptiveGuardApp : Application() {
         ratingCacheRepository = RatingCacheRepository(this)
         eventLogStore = EventLogStore()
         runtimeStatusHolder = RuntimeStatusHolder()
+        serviceHeartbeatStore = ServiceHeartbeatStore(this)
+        val initialHeartbeat = serviceHeartbeatStore.heartbeat.value
         deviceOwnerController = DeviceOwnerController(this)
+        runtimeStatusHolder.update { current ->
+            current.copy(
+                lastScanEpochMs = initialHeartbeat.lastScanEpochMs,
+                serviceHeartbeat = initialHeartbeat,
+                canSelfDeprovision = DeviceOwnerController.canSelfDeprovision(
+                    allowSelfDeprovision = settingsRepository.settings.value.allowSelfDeprovision,
+                    hasSyncedCloudConfig = settingsRepository.hasSyncedCloudConfig(),
+                    isDeviceOwner = deviceOwnerController.isDeviceOwner()
+                )
+            )
+        }
         wireGuardTunnelController = WireGuardTunnelController(this)
         networkProbe = NetworkProbe(this)
         googleAccountResolver = GoogleAccountResolver(this, settingsRepository)
@@ -75,27 +92,36 @@ class CaptiveGuardApp : Application() {
             eventLogStore = eventLogStore,
             settingsProvider = { settingsRepository.settings.value },
             onScanStateChanged = { scanning, lastScanMs ->
+                if (lastScanMs > 0L) {
+                    serviceHeartbeatStore.recordScanCompleted(lastScanMs)
+                }
+                val latestHeartbeat = serviceHeartbeatStore.heartbeat.value
                 runtimeStatusHolder.update { current ->
                     current.copy(
                         isScanningApps = scanning,
-                        lastScanEpochMs = if (lastScanMs > 0L) lastScanMs else current.lastScanEpochMs
+                        lastScanEpochMs = if (lastScanMs > 0L) lastScanMs else maxOf(current.lastScanEpochMs, latestHeartbeat.lastScanEpochMs),
+                        serviceHeartbeat = latestHeartbeat
                     )
                 }
             }
         )
 
+        AppGuardWorkScheduler.ensurePeriodicScheduled(this)
+
         // Hook Android Always-On VPN callback so OS restarts trigger our watchdog service.
         GoBackend.setAlwaysOnCallback {
             eventLogStore.add(EventCategory.VPN, "Android Always-On VPN callback triggered")
-            CaptiveGuardMonitorService.start(this)
+            runCatching { CaptiveGuardMonitorService.start(this) }
         }
 
         // Apply baseline Device Owner restrictions right away if already provisioned.
         if (deviceOwnerController.isDeviceOwner()) {
-            deviceOwnerController.applyBaselinePolicies(
-                settingsRepository.settings.value,
-                hasSyncedAccount = settingsRepository.hasSyncedCloudConfig()
-            )
+            runCatching {
+                deviceOwnerController.applyBaselinePolicies(
+                    settingsRepository.settings.value,
+                    hasSyncedAccount = settingsRepository.hasSyncedCloudConfig()
+                )
+            }
         }
     }
 

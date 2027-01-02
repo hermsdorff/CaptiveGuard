@@ -24,6 +24,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -38,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -62,10 +65,12 @@ fun DeviceOwnerTab(
     deviceOwnerStatus: DeviceOwnerStatus,
     adbCommand: String,
     isPolicyReadOnly: Boolean,
+    canSelfDeprovision: Boolean,
     hasAdminPin: Boolean,
     isAdminUnlocked: Boolean,
     logs: List<EventLogEntry>,
     onReapplyPolicies: () -> Unit,
+    onSelfDeprovision: () -> Unit,
     onSetAdminPin: (String) -> Unit,
     onRemoveAdminPin: () -> Unit,
     onRequestUnlock: () -> Unit,
@@ -77,6 +82,7 @@ fun DeviceOwnerTab(
     var pinFeedback by remember { mutableStateOf<String?>(null) }
     var pinError by remember { mutableStateOf<String?>(null) }
     var copyFeedback by remember { mutableStateOf(false) }
+    var showDeprovisionDialog by remember { mutableStateOf(false) }
     var selectedCategory by remember { mutableStateOf<EventCategory?>(null) }
 
     val filteredLogs = remember(logs, selectedCategory) {
@@ -136,6 +142,25 @@ fun DeviceOwnerTab(
                     icon = Icons.Default.Refresh,
                     onClick = onReapplyPolicies,
                     modifier = Modifier.fillMaxWidth()
+                )
+            }
+            Spacer(Modifier.size(4.dp))
+            SingleLineButton(
+                text = stringResource(R.string.btn_self_deprovision),
+                icon = Icons.Default.Delete,
+                enabled = deviceOwnerStatus.isDeviceOwner && canSelfDeprovision,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ext.danger,
+                    contentColor = Color.White
+                ),
+                onClick = { showDeprovisionDialog = true },
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (!canSelfDeprovision) {
+                Text(
+                    text = stringResource(R.string.hint_self_deprovision_disabled),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ext.mutedText
                 )
             }
         }
@@ -302,5 +327,31 @@ fun DeviceOwnerTab(
                 }
             }
         }
+    }
+
+    if (showDeprovisionDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeprovisionDialog = false },
+            title = { Text(stringResource(R.string.dialog_self_deprovision_title)) },
+            text = { Text(stringResource(R.string.dialog_self_deprovision_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeprovisionDialog = false
+                        onSelfDeprovision()
+                    }
+                ) {
+                    Text(
+                        text = stringResource(R.string.btn_confirm_self_deprovision),
+                        color = ext.danger
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeprovisionDialog = false }) {
+                    Text(stringResource(R.string.btn_cancel))
+                }
+            }
+        )
     }
 }

@@ -47,6 +47,12 @@
     <string name="btn_uninstall">Desinstalar</string>
     <string name="btn_uninstall_all_blocked">Desinstalar %1$d apps 18+ bloqueados</string>
     <string name="btn_reapply_policies">Reaplicar Políticas</string>
+    <string name="btn_self_deprovision">Remover Device Owner</string>
+    <string name="hint_self_deprovision_disabled">Desabilitado pela política do perfil (requer \"allow_self_deprovision\": true no JSON do perfil do usuário).</string>
+    <string name="dialog_self_deprovision_title">Remover Device Owner?</string>
+    <string name="dialog_self_deprovision_body">Isso removerá as restrições do Device Owner, desativará o lockdown da VPN Always-On e removerá o CaptiveGuard como Device Owner deste aparelho. Para reativar depois será necessária restauração de fábrica.</string>
+    <string name="btn_confirm_self_deprovision">Remover</string>
+    <string name="hint_accessibility_banking_warning">Mantenha desativado se não for necessário: ativar a Acessibilidade pode fazer aplicativos bancários bloquearem o acesso.</string>
     <string name="btn_copy">Copiar</string>
     <string name="btn_open_settings">Ativar</string>
     <string name="btn_clear_logs">Limpar</string>
@@ -85,6 +91,12 @@
     <string name="section_admin_lock">Proteção de Administrador</string>
     <string name="section_app_guard_settings">Configurações da Proteção 18+</string>
     <string name="section_permissions">Permissões e Serviços</string>
+    <string name="section_monitor_health">Saúde do Monitoramento</string>
+    <string name="label_monitor_service">Serviço de Monitoramento</string>
+    <string name="label_last_scan">Última Varredura 18+</string>
+    <string name="label_last_service_start">Último Início do Serviço</string>
+    <string name="label_unexpected_restarts">Reinícios Inesperados</string>
+    <string name="perm_battery_optimization">Bateria Sem Restrições (evita hibernação)</string>
     <string name="section_scanned_apps">Aplicativos Verificados</string>
     <string name="section_device_owner">Device Owner</string>
     <string name="section_provisioning">Provisionamento de Device Owner</string>

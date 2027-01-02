@@ -49,7 +49,12 @@ val rotationOldStorePassword = localProps.getProperty("captiveguard.rotationOldS
 val rotationOldKeyAlias = localProps.getProperty("captiveguard.rotationOldKeyAlias", "").trim()
 val rotationOldKeyPassword = localProps.getProperty("captiveguard.rotationOldKeyPassword", "").trim()
 val rotationLineageFile = resolveLocalFile("captiveguard.rotationLineageFile")
-val hasKeyRotation = hasReleaseSigning &&
+val enableKeyRotation = (project.findProperty("enableKeyRotation")?.toString()
+    ?: localProps.getProperty("captiveguard.enableKeyRotation", "false"))
+    .trim()
+    .equals("true", ignoreCase = true)
+val hasKeyRotation = enableKeyRotation &&
+    hasReleaseSigning &&
     rotationOldStoreFile != null &&
     rotationOldStoreFile.exists() &&
     rotationOldStorePassword.isNotEmpty() &&
@@ -136,6 +141,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-service:2.8.7")
     implementation("androidx.activity:activity-compose:1.9.3")
+    implementation("androidx.work:work-runtime-ktx:2.10.0")
 
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.compose.ui:ui")

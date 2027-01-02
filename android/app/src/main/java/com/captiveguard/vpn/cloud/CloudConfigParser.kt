@@ -21,6 +21,7 @@ data class CloudPolicyPayload(
     val disallowModifyAccounts: Boolean? = null,
     val syncIntervalSeconds: Int? = null,
     val uiReadOnly: Boolean = true,
+    val allowSelfDeprovision: Boolean = false,
     val wireGuardConfigRaw: String? = null
 ) {
     fun applyTo(current: CaptiveGuardSettings): CaptiveGuardSettings {
@@ -49,7 +50,8 @@ data class CloudPolicyPayload(
             disallowSafeBoot = disallowSafeBoot ?: current.disallowSafeBoot,
             disallowModifyAccounts = disallowModifyAccounts ?: current.disallowModifyAccounts,
             syncIntervalSeconds = nextSyncInterval,
-            uiReadOnly = uiReadOnly
+            uiReadOnly = uiReadOnly,
+            allowSelfDeprovision = allowSelfDeprovision
         )
     }
 
@@ -94,6 +96,7 @@ object CloudConfigParser {
                     CloudPolicyPayload.MAX_SYNC_INTERVAL_SECONDS
                 ),
             uiReadOnly = if (obj.has("ui_read_only")) obj.optBoolean("ui_read_only", true) else true,
+            allowSelfDeprovision = obj.opt("allow_self_deprovision") == true,
             wireGuardConfigRaw = wgRaw
         )
     }

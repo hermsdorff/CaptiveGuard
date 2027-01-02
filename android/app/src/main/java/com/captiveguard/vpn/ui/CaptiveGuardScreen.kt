@@ -78,11 +78,13 @@ fun CaptiveGuardScreen(
     onUninstallApp: (CachedAppRating) -> Unit,
     onUninstallAllBlocked: () -> Unit,
     onReapplyPolicies: () -> Unit,
+    onSelfDeprovision: () -> Unit,
     onClearLogs: () -> Unit,
     onOpenUsageAccessSettings: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onRequestLocationPermission: () -> Unit,
-    onRequestNotificationPermission: () -> Unit
+    onRequestNotificationPermission: () -> Unit,
+    onRequestBatteryOptimizationExemption: () -> Unit
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var isAdminUnlocked by remember { mutableStateOf(false) }
@@ -260,6 +262,9 @@ fun CaptiveGuardScreen(
                     settings = settings,
                     ratings = ratings,
                     isScanning = status.isScanningApps,
+                    monitorServiceRunning = status.monitorServiceRunning,
+                    serviceHeartbeat = status.serviceHeartbeat,
+                    lastScanEpochMs = status.lastScanEpochMs,
                     permissions = permissions,
                     isPolicyReadOnly = status.isPolicyReadOnly,
                     isAdminUnlocked = isAdminUnlocked,
@@ -271,16 +276,19 @@ fun CaptiveGuardScreen(
                     onOpenUsageAccessSettings = onOpenUsageAccessSettings,
                     onOpenAccessibilitySettings = onOpenAccessibilitySettings,
                     onRequestLocationPermission = onRequestLocationPermission,
-                    onRequestNotificationPermission = onRequestNotificationPermission
+                    onRequestNotificationPermission = onRequestNotificationPermission,
+                    onRequestBatteryOptimizationExemption = onRequestBatteryOptimizationExemption
                 )
                 3 -> DeviceOwnerTab(
                     deviceOwnerStatus = status.deviceOwnerStatus,
                     adbCommand = adbCommand,
                     isPolicyReadOnly = status.isPolicyReadOnly,
+                    canSelfDeprovision = status.canSelfDeprovision,
                     hasAdminPin = hasAdminPin,
                     isAdminUnlocked = isAdminUnlocked,
                     logs = logs,
                     onReapplyPolicies = onReapplyPolicies,
+                    onSelfDeprovision = onSelfDeprovision,
                     onSetAdminPin = {
                         onSetAdminPin(it)
                         isAdminUnlocked = true

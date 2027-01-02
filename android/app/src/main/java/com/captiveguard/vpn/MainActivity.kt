@@ -8,6 +8,7 @@ import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.text.TextUtils
 import androidx.activity.ComponentActivity
@@ -22,6 +23,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import com.captiveguard.vpn.admin.DeviceOwnerController
 import com.captiveguard.vpn.appguard.CaptiveGuardAccessibilityService
 import com.captiveguard.vpn.appguard.UsageStatsForegroundPoller
 import com.captiveguard.vpn.data.RatingStatus
@@ -173,6 +175,9 @@ class MainActivity : ComponentActivity() {
                     onReapplyPolicies = {
                         CaptiveGuardMonitorService.start(this, CaptiveGuardMonitorService.ACTION_REAPPLY_POLICIES)
                     },
+                    onSelfDeprovision = {
+                        CaptiveGuardMonitorService.start(this, CaptiveGuardMonitorService.ACTION_SELF_DEPROVISION)
+                    },
                     onClearLogs = { app.eventLogStore.clear() },
                     onOpenUsageAccessSettings = {
                         runCatching { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
@@ -192,6 +197,15 @@ class MainActivity : ComponentActivity() {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                             permissionLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
                         }
+                    },
+                    onRequestBatteryOptimizationExemption = {
+                        val requestIntent = Intent(
+                            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                            Uri.parse("package:$packageName")
+                        )
+                        runCatching { startActivity(requestIntent) }.onFailure {
+                            runCatching { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+                        }
                     }
                 )
             }
@@ -203,6 +217,20 @@ class MainActivity : ComponentActivity() {
         isActivityResumed = true
         app.settingsRepository.reload()
         hasAdminPinState = app.settingsRepository.hasAdminPin()
+        val hb = app.serviceHeartbeatStore.heartbeat.value
+        val isOwner = app.deviceOwnerController.isDeviceOwner()
+        app.runtimeStatusHolder.update { current ->
+            current.copy(
+                monitorServiceRunning = CaptiveGuardMonitorService.isRunningInProcess,
+                serviceHeartbeat = hb,
+                lastScanEpochMs = maxOf(current.lastScanEpochMs, hb.lastScanEpochMs),
+                canSelfDeprovision = DeviceOwnerController.canSelfDeprovision(
+                    allowSelfDeprovision = app.settingsRepository.settings.value.allowSelfDeprovision,
+                    hasSyncedCloudConfig = app.settingsRepository.hasSyncedCloudConfig(),
+                    isDeviceOwner = isOwner
+                )
+            )
+        }
         refreshPermissions()
         maybeLaunchNextUninstallPrompt()
     }
@@ -258,12 +286,17 @@ class MainActivity : ComponentActivity() {
         } else {
             true
         }
+        val powerManager = getSystemService(PowerManager::class.java)
+        val ignoringBattery = runCatching {
+            powerManager?.isIgnoringBatteryOptimizations(packageName) ?: false
+        }.getOrDefault(false)
         permissionsState = GuardPermissionsState(
             isDeviceOwner = app.deviceOwnerController.isDeviceOwner(),
             hasUsageStats = UsageStatsForegroundPoller.hasUsageStatsPermission(this),
             hasAccessibility = isAccessibilityServiceEnabled(),
             hasLocation = locationGranted,
-            hasNotifications = notificationsGranted
+            hasNotifications = notificationsGranted,
+            isIgnoringBatteryOptimizations = ignoringBattery
         )
     }
 

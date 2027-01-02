@@ -16,6 +16,7 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.GET_ACCOUNTS" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <!-- 18+ App Guard: inspect installed, foreground, and installing packages -->
     <uses-permission
@@ -133,6 +134,18 @@
             android:exported="false">
             <intent-filter>
                 <action android:name="com.captiveguard.vpn.ACTION_UNINSTALL_RESULT" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Wake monitoring / enqueue safety check on package changes -->
+        <receiver
+            android:name=".appguard.PackageChangedReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.PACKAGE_ADDED" />
+                <action android:name="android.intent.action.PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.PACKAGE_REMOVED" />
+                <data android:scheme="package" />
             </intent-filter>
         </receiver>
 

@@ -29,13 +29,42 @@ data class CorporateCheckResult(
     val probeReady: Boolean
 )
 
+data class NetworkState(
+    val snapshot: NetworkSnapshot = NetworkSnapshot(),
+    val physicalNetwork: Network? = null
+)
+
+internal data class PhysicalNetworkCandidate<T>(
+    val handle: T,
+    val transport: TransportType,
+    val isValidated: Boolean,
+    val hasCaptivePortal: Boolean
+)
+
+internal object PhysicalNetworkSelector {
+    fun <T> selectBest(candidates: List<PhysicalNetworkCandidate<T>>): PhysicalNetworkCandidate<T>? {
+        return candidates.minByOrNull { rank(it) }
+    }
+
+    private fun <T> rank(candidate: PhysicalNetworkCandidate<T>): Int {
+        val validationBucket = if (candidate.isValidated) 0 else 10
+        val transportRank = when (candidate.transport) {
+            TransportType.WIFI -> 0
+            TransportType.ETHERNET -> 1
+            TransportType.CELLULAR -> 2
+            TransportType.OTHER -> 3
+            TransportType.NONE -> 4
+        }
+        return validationBucket + transportRank
+    }
+}
+
 class NetworkProbe(private val context: Context) {
 
     private val connectivityManager =
         context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
 
-    private val physicalNetworkRef = AtomicReference<Network?>(null)
-    private val snapshotRef = AtomicReference(NetworkSnapshot())
+    private val stateRef = AtomicReference(NetworkState())
     private var registered = false
 
     private val networkCallback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -79,59 +108,58 @@ class NetworkProbe(private val context: Context) {
         registered = false
     }
 
-    fun getCurrentPhysicalNetwork(): Network? {
+    fun getState(): NetworkState {
         refreshNetworkState()
-        return physicalNetworkRef.get()
+        return stateRef.get()
+    }
+
+    fun getCurrentPhysicalNetwork(): Network? {
+        return getState().physicalNetwork
     }
 
     fun getSnapshot(): NetworkSnapshot {
-        refreshNetworkState()
-        return snapshotRef.get()
+        return getState().snapshot
     }
 
     @Suppress("DEPRECATION")
     private fun refreshNetworkState() {
-        val candidates = try {
+        val allNetworks = try {
             connectivityManager.allNetworks.toList()
         } catch (_: Exception) {
             emptyList()
         }
 
-        // Pick the best active non-VPN physical network (prefer Wi-Fi > Ethernet > Cellular).
-        var chosen: Network? = null
-        var chosenCaps: NetworkCapabilities? = null
-        var chosenPriority = Int.MAX_VALUE
+        val candidates = mutableListOf<PhysicalNetworkCandidate<Pair<Network, NetworkCapabilities>>>()
 
-        for (network in candidates) {
+        for (network in allNetworks) {
             val caps = connectivityManager.getNetworkCapabilities(network) ?: continue
             if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
             if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
-            val priority = when {
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> 0
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> 1
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> 2
-                else -> 3
+            val transport = when {
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> TransportType.WIFI
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> TransportType.ETHERNET
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> TransportType.CELLULAR
+                else -> TransportType.OTHER
             }
-            if (priority < chosenPriority) {
-                chosenPriority = priority
-                chosen = network
-                chosenCaps = caps
-            }
+            candidates.add(
+                PhysicalNetworkCandidate(
+                    handle = network to caps,
+                    transport = transport,
+                    isValidated = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+                    hasCaptivePortal = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
+                )
+            )
         }
 
-        if (chosen == null || chosenCaps == null) {
-            physicalNetworkRef.set(null)
-            snapshotRef.set(NetworkSnapshot())
+        val selected = PhysicalNetworkSelector.selectBest(candidates)
+        if (selected == null) {
+            stateRef.set(NetworkState())
             return
         }
 
+        val (chosen, chosenCaps) = selected.handle
+        val transport = selected.transport
         val linkProps = connectivityManager.getLinkProperties(chosen)
-        val transport = when {
-            chosenCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> TransportType.WIFI
-            chosenCaps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> TransportType.ETHERNET
-            chosenCaps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> TransportType.CELLULAR
-            else -> TransportType.OTHER
-        }
 
         val ssid = if (transport == TransportType.WIFI) {
             extractSsid(chosenCaps)
@@ -155,22 +183,17 @@ class NetworkProbe(private val context: Context) {
             ?.mapNotNull { it.hostAddress }
             ?: emptyList()
 
-        val hasCaptivePortal = chosenCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
-        val isValidated = chosenCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-
-        physicalNetworkRef.set(chosen)
-        snapshotRef.set(
-            NetworkSnapshot(
-                networkId = chosen.networkHandle.toString(),
-                ssid = ssid,
-                transport = transport,
-                localIpv4 = localIpv4,
-                defaultGatewayIpv4 = defaultGatewayIpv4,
-                dnsServers = dnsServers,
-                hasCaptivePortal = hasCaptivePortal,
-                isValidated = isValidated
-            )
+        val snapshot = NetworkSnapshot(
+            networkId = chosen.networkHandle.toString(),
+            ssid = ssid,
+            transport = transport,
+            localIpv4 = localIpv4,
+            defaultGatewayIpv4 = defaultGatewayIpv4,
+            dnsServers = dnsServers,
+            hasCaptivePortal = selected.hasCaptivePortal,
+            isValidated = selected.isValidated
         )
+        stateRef.set(NetworkState(snapshot = snapshot, physicalNetwork = chosen))
     }
 
     @Suppress("DEPRECATION")
@@ -198,6 +221,15 @@ class NetworkProbe(private val context: Context) {
         snapshot: NetworkSnapshot,
         physicalNetwork: Network?
     ): CorporateCheckResult = withContext(Dispatchers.IO) {
+        if (!snapshot.isValidated) {
+            return@withContext CorporateCheckResult(
+                isCorporate = false,
+                resolvedVpnIp = null,
+                publicIp = null,
+                probeReady = false
+            )
+        }
+
         val host = vpnHost.trim()
         if (host.isEmpty()) {
             return@withContext CorporateCheckResult(
@@ -238,11 +270,41 @@ class NetworkProbe(private val context: Context) {
 
     fun resolveIpv4(host: String, physicalNetwork: Network?): String? {
         if (IPV4_REGEX.matches(host)) return host
-        return try {
-            val addresses = physicalNetwork?.getAllByName(host) ?: InetAddress.getAllByName(host)
-            addresses.firstOrNull { it is Inet4Address }?.hostAddress
+        val candidates = linkedSetOf<Network>()
+        if (physicalNetwork != null) {
+            candidates.add(physicalNetwork)
+        }
+        candidates.addAll(getValidatedPhysicalNetworks())
+        if (candidates.isEmpty()) {
+            return try {
+                InetAddress.getAllByName(host).firstOrNull { it is Inet4Address }?.hostAddress
+            } catch (_: Exception) {
+                null
+            }
+        }
+        for (network in candidates) {
+            try {
+                val resolved = network.getAllByName(host).firstOrNull { it is Inet4Address }?.hostAddress
+                if (resolved != null) return resolved
+            } catch (_: Exception) {
+                // Try next validated physical network.
+            }
+        }
+        return null
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getValidatedPhysicalNetworks(): List<Network> {
+        val allNetworks = try {
+            connectivityManager.allNetworks.toList()
         } catch (_: Exception) {
-            null
+            emptyList()
+        }
+        return allNetworks.filter { network ->
+            val caps = connectivityManager.getNetworkCapabilities(network) ?: return@filter false
+            !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
         }
     }
 

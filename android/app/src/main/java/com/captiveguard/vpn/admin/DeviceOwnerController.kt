@@ -18,6 +18,12 @@ internal data class PermissionPolicyEntry(
     val action: PermissionGrantAction
 )
 
+data class DeprovisionResult(
+    val success: Boolean,
+    val stillDeviceOwner: Boolean,
+    val errorMessage: String? = null
+)
+
 class DeviceOwnerController(private val context: Context) {
 
     private val dpm: DevicePolicyManager =
@@ -169,6 +175,44 @@ class DeviceOwnerController(private val context: Context) {
         }.getOrDefault(false)
     }
 
+    /**
+     * Removes Device Owner protections and clears Device Owner status from this package.
+     * Callers must enforce `canSelfDeprovision(...)` before invoking.
+     */
+    fun selfDeprovision(): DeprovisionResult {
+        if (!isDeviceOwner()) {
+            return DeprovisionResult(success = true, stillDeviceOwner = false)
+        }
+
+        deprovisionRestrictionsToClear(Build.VERSION.SDK_INT).forEach { restriction ->
+            runCatching { dpm.clearUserRestriction(adminComponent, restriction) }
+        }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                dpm.setAlwaysOnVpnPackage(adminComponent, null, false, emptySet())
+            } else {
+                dpm.setAlwaysOnVpnPackage(adminComponent, null, false)
+            }
+        }
+        runCatching { dpm.setUninstallBlocked(adminComponent, selfPackage, false) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            runCatching { dpm.setUserControlDisabledPackages(adminComponent, emptyList()) }
+        }
+        baselinePermissionPolicy(Build.VERSION.SDK_INT).forEach { entry ->
+            setPermissionGrantState(entry.permission, DevicePolicyManager.PERMISSION_GRANT_STATE_DEFAULT)
+        }
+        val clearResult = runCatching {
+            @Suppress("DEPRECATION")
+            dpm.clearDeviceOwnerApp(selfPackage)
+        }
+        val stillOwner = isDeviceOwner()
+        return DeprovisionResult(
+            success = !stillOwner,
+            stillDeviceOwner = stillOwner,
+            errorMessage = clearResult.exceptionOrNull()?.message
+        )
+    }
+
     fun getProvisioningAdbCommand(): String {
         return "adb shell dpm set-device-owner $selfPackage/${CaptiveGuardDeviceAdminReceiver::class.java.name}"
     }
@@ -234,6 +278,24 @@ class DeviceOwnerController(private val context: Context) {
     }
 
     companion object {
+        fun canSelfDeprovision(
+            allowSelfDeprovision: Boolean,
+            hasSyncedCloudConfig: Boolean,
+            isDeviceOwner: Boolean
+        ): Boolean = allowSelfDeprovision && hasSyncedCloudConfig && isDeviceOwner
+
+        internal fun deprovisionRestrictionsToClear(sdkInt: Int): List<String> = buildList {
+            add(UserManager.DISALLOW_CONFIG_VPN)
+            add(UserManager.DISALLOW_SAFE_BOOT)
+            add(UserManager.DISALLOW_MODIFY_ACCOUNTS)
+            if (sdkInt >= Build.VERSION_CODES.P) {
+                add(UserManager.DISALLOW_CONFIG_LOCATION)
+            }
+            if (sdkInt >= Build.VERSION_CODES.Q) {
+                add(UserManager.DISALLOW_CONFIG_PRIVATE_DNS)
+            }
+        }
+
         internal fun baselinePermissionPolicy(sdkInt: Int): List<PermissionPolicyEntry> = buildList {
             // On Android 12+ (targetSdk 35), ACCESS_FINE_LOCATION requires ACCESS_COARSE_LOCATION
             // to remain granted as well (foreground "Allow only while using" + "Use precise location").

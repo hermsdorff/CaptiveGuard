@@ -56,19 +56,25 @@ import com.captiveguard.vpn.R
 import com.captiveguard.vpn.data.CachedAppRating
 import com.captiveguard.vpn.data.CaptiveGuardSettings
 import com.captiveguard.vpn.data.RatingStatus
+import com.captiveguard.vpn.data.ServiceHealthEvaluator
+import com.captiveguard.vpn.data.ServiceHeartbeat
 import com.captiveguard.vpn.ui.components.BooleanStatusRow
 import com.captiveguard.vpn.ui.components.KeyValueRow
 import com.captiveguard.vpn.ui.components.SectionCard
 import com.captiveguard.vpn.ui.components.SingleLineButton
 import com.captiveguard.vpn.ui.components.StatusPill
 import com.captiveguard.vpn.ui.theme.CaptiveGuardThemeTokens
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 data class GuardPermissionsState(
     val isDeviceOwner: Boolean,
     val hasUsageStats: Boolean,
     val hasAccessibility: Boolean,
     val hasLocation: Boolean,
-    val hasNotifications: Boolean
+    val hasNotifications: Boolean,
+    val isIgnoringBatteryOptimizations: Boolean = false
 )
 
 @Composable
@@ -76,6 +82,9 @@ fun AppGuardTab(
     settings: CaptiveGuardSettings,
     ratings: Map<String, CachedAppRating>,
     isScanning: Boolean,
+    monitorServiceRunning: Boolean,
+    serviceHeartbeat: ServiceHeartbeat,
+    lastScanEpochMs: Long,
     permissions: GuardPermissionsState,
     isPolicyReadOnly: Boolean,
     isAdminUnlocked: Boolean,
@@ -87,7 +96,8 @@ fun AppGuardTab(
     onOpenUsageAccessSettings: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onRequestLocationPermission: () -> Unit,
-    onRequestNotificationPermission: () -> Unit
+    onRequestNotificationPermission: () -> Unit,
+    onRequestBatteryOptimizationExemption: () -> Unit
 ) {
     val ext = CaptiveGuardThemeTokens.colors
     val editable = !isPolicyReadOnly && (!hasAdminPin || isAdminUnlocked)
@@ -201,6 +211,52 @@ fun AppGuardTab(
             }
         }
 
+        val formatter = remember { DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss") }
+        val formatTs: (Long) -> String = { epochMs ->
+            formatter.format(Instant.ofEpochMilli(epochMs).atZone(ZoneId.systemDefault()))
+        }
+        val effectiveLastScanMs = maxOf(lastScanEpochMs, serviceHeartbeat.lastScanEpochMs)
+        val isServiceAlive = ServiceHealthEvaluator.isServiceAlive(
+            heartbeat = serviceHeartbeat,
+            serviceRunningInProcess = monitorServiceRunning,
+            nowEpochMs = System.currentTimeMillis()
+        )
+        SectionCard(
+            title = stringResource(R.string.section_monitor_health),
+            icon = Icons.Default.Security
+        ) {
+            BooleanStatusRow(stringResource(R.string.label_monitor_service), isServiceAlive)
+            HorizontalDivider(color = ext.dividerSoft)
+            KeyValueRow(
+                stringResource(R.string.label_last_scan),
+                if (effectiveLastScanMs > 0L) formatTs(effectiveLastScanMs) else stringResource(R.string.label_never),
+                monospace = effectiveLastScanMs > 0L
+            )
+            HorizontalDivider(color = ext.dividerSoft)
+            val startValue = if (serviceHeartbeat.lastStartEpochMs > 0L) {
+                val reasonSuffix = serviceHeartbeat.lastStartReason.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
+                formatTs(serviceHeartbeat.lastStartEpochMs) + reasonSuffix
+            } else {
+                stringResource(R.string.label_never)
+            }
+            KeyValueRow(
+                stringResource(R.string.label_last_service_start),
+                startValue,
+                monospace = serviceHeartbeat.lastStartEpochMs > 0L
+            )
+            HorizontalDivider(color = ext.dividerSoft)
+            val restartValue = if (serviceHeartbeat.unexpectedRestartCount > 0 && serviceHeartbeat.lastUnexpectedDeathDetectedEpochMs > 0L) {
+                "${serviceHeartbeat.unexpectedRestartCount} (${formatTs(serviceHeartbeat.lastUnexpectedDeathDetectedEpochMs)})"
+            } else {
+                serviceHeartbeat.unexpectedRestartCount.toString()
+            }
+            KeyValueRow(
+                stringResource(R.string.label_unexpected_restarts),
+                restartValue,
+                monospace = serviceHeartbeat.unexpectedRestartCount > 0
+            )
+        }
+
         SectionCard(
             title = stringResource(R.string.section_permissions),
             icon = Icons.Default.VerifiedUser
@@ -208,12 +264,23 @@ fun AppGuardTab(
             PermissionRow(stringResource(R.string.perm_device_owner), permissions.isDeviceOwner, null)
             HorizontalDivider(color = ext.dividerSoft)
             PermissionRow(stringResource(R.string.perm_accessibility), permissions.hasAccessibility, onOpenAccessibilitySettings)
+            Text(
+                text = stringResource(R.string.hint_accessibility_banking_warning),
+                style = MaterialTheme.typography.bodySmall,
+                color = if (permissions.hasAccessibility) ext.warning else ext.mutedText
+            )
             HorizontalDivider(color = ext.dividerSoft)
             PermissionRow(stringResource(R.string.perm_usage_stats), permissions.hasUsageStats, onOpenUsageAccessSettings)
             HorizontalDivider(color = ext.dividerSoft)
             PermissionRow(stringResource(R.string.perm_location), permissions.hasLocation, onRequestLocationPermission)
             HorizontalDivider(color = ext.dividerSoft)
             PermissionRow(stringResource(R.string.perm_notifications), permissions.hasNotifications, onRequestNotificationPermission)
+            HorizontalDivider(color = ext.dividerSoft)
+            PermissionRow(
+                stringResource(R.string.perm_battery_optimization),
+                permissions.isIgnoringBatteryOptimizations,
+                onRequestBatteryOptimizationExemption
+            )
         }
 
         SectionCard(

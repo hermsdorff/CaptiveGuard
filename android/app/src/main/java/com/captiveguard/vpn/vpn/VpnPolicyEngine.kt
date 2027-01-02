@@ -1,5 +1,7 @@
 package com.captiveguard.vpn.vpn
 
+import com.captiveguard.vpn.data.TransportType
+
 /**
  * Pure-Kotlin state machine mirroring the Linux desktop business rules in
  * `vpn-watchdog.sh`, `wg0-captive-wait.sh`, and `wg-control.sh`.
@@ -18,7 +20,9 @@ data class PolicyNetworkInput(
     val hasNetwork: Boolean,
     val signature: String,
     val ssid: String,
-    val hasCaptivePortal: Boolean
+    val hasCaptivePortal: Boolean,
+    val isValidated: Boolean = false,
+    val transport: TransportType = TransportType.OTHER
 )
 
 data class VpnPolicyDecision(
@@ -37,6 +41,9 @@ data class VpnPolicyDecision(
 class VpnPolicyEngine {
 
     private var lastNetSignature: String? = null
+    private var lastBaseNetworkSignature: String? = null
+    private var lastNetworkWasValidated: Boolean = false
+    private var validationLostOnSameNetwork: Boolean = false
     private var graceStartSeconds: Long = 0L
     private var atHome: Boolean = false
     private var corporateCheckResolved: Boolean = false
@@ -102,10 +109,16 @@ class VpnPolicyEngine {
         corporateProbeResult: Boolean?
     ): VpnPolicyDecision {
         val timeout = captiveTimeoutSeconds.coerceIn(60, 3600)
-        val isTrusted = network.ssid.isNotEmpty() && network.ssid in trustedSsids
+        val isTrustedSsidMatch = network.ssid.isNotEmpty() && network.ssid in trustedSsids
+        val isEffectiveTrusted = isTrustedSsidMatch && network.isValidated
+        val validationTag = "isValidated=${network.isValidated}"
 
         if (!network.hasNetwork) {
             lastNetSignature = null
+            lastBaseNetworkSignature = null
+            lastNetworkWasValidated = false
+            validationLostOnSameNetwork = false
+            trustedFallbackActive = false
             atHome = false
             corporateCheckResolved = false
             wgEverUp = false
@@ -116,15 +129,21 @@ class VpnPolicyEngine {
                 shouldKillSwitchBeActive = false,
                 isCorporateNetwork = false,
                 isTrustedSsid = false,
-                reason = "No active physical network"
+                reason = "No active physical network ($validationTag)"
             )
         }
 
-        // 1. Detect network or SSID change (resets flags just like vpn-watchdog.sh).
+        // 1. Detect network, SSID, or validation state change (resets flags just like vpn-watchdog.sh).
+        val baseSignature = extractBaseSignature(network.signature)
+        val effectiveSignature = "$baseSignature|v=${if (network.isValidated) 1 else 0}"
         var networkChanged = false
-        if (network.signature != lastNetSignature) {
+        if (effectiveSignature != lastNetSignature) {
             networkChanged = true
-            lastNetSignature = network.signature
+            validationLostOnSameNetwork =
+                (baseSignature == lastBaseNetworkSignature) && lastNetworkWasValidated && !network.isValidated
+            lastNetSignature = effectiveSignature
+            lastBaseNetworkSignature = baseSignature
+            lastNetworkWasValidated = network.isValidated
             manualStopActive = false
             trustedFallbackActive = false
             wgEverUp = false
@@ -143,15 +162,15 @@ class VpnPolicyEngine {
                 shouldTunnelBeUp = false,
                 shouldKillSwitchBeActive = false,
                 isCorporateNetwork = false,
-                isTrustedSsid = isTrusted,
+                isTrustedSsid = isEffectiveTrusted,
                 networkChanged = networkChanged,
-                reason = "Manual stop active (ALLOW_MANUAL_STOP=1)"
+                reason = "Manual stop active (ALLOW_MANUAL_STOP=1, $validationTag)"
             )
         }
 
-        // 3. Respect active trusted-SSID fallback while still on a trusted SSID.
+        // 3. Respect active trusted-SSID fallback only while still on a validated trusted SSID.
         if (trustedFallbackActive) {
-            if (isTrusted) {
+            if (isEffectiveTrusted) {
                 return VpnPolicyDecision(
                     state = VpnPolicyState.TRUSTED_FALLBACK,
                     shouldTunnelBeUp = false,
@@ -159,10 +178,10 @@ class VpnPolicyEngine {
                     isCorporateNetwork = false,
                     isTrustedSsid = true,
                     networkChanged = networkChanged,
-                    reason = "Trusted SSID fallback active (${network.ssid})"
+                    reason = "Trusted SSID fallback active (${network.ssid}, $validationTag)"
                 )
             } else {
-                // Left trusted SSID: clear fallback and immediately try reconnecting.
+                // Left trusted SSID or lost validation: clear fallback and immediately re-evaluate.
                 trustedFallbackActive = false
                 graceStartSeconds = nowSeconds
                 wgEverUp = false
@@ -170,27 +189,27 @@ class VpnPolicyEngine {
             }
         }
 
-        // 4. Resolve corporate / on-premise detection (VPN_HOST).
-        if (!corporateCheckResolved && corporateProbeResult != null) {
+        // 4. Resolve corporate / on-premise detection (VPN_HOST) only when network is validated.
+        if (network.isValidated && !corporateCheckResolved && corporateProbeResult != null) {
             corporateCheckResolved = true
             atHome = corporateProbeResult
         }
 
-        if (atHome) {
+        if (atHome && network.isValidated) {
             return VpnPolicyDecision(
                 state = VpnPolicyState.ON_CORPORATE_NETWORK,
                 shouldTunnelBeUp = false,
                 shouldKillSwitchBeActive = false,
                 isCorporateNetwork = true,
-                isTrustedSsid = isTrusted,
+                isTrustedSsid = isEffectiveTrusted,
                 networkChanged = networkChanged,
-                reason = "Connected to corporate network (VPN_HOST match)"
+                reason = "Connected to corporate network (VPN_HOST match, $validationTag)"
             )
         }
 
         val elapsed = (nowSeconds - graceStartSeconds).coerceAtLeast(0L)
         val elapsedInt = elapsed.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-        val needCorporateRecheck = !corporateCheckResolved
+        val needCorporateRecheck = network.isValidated && !corporateCheckResolved
 
         // 5. Captive portal active: keep network open during grace period.
         if (network.hasCaptivePortal) {
@@ -201,12 +220,12 @@ class VpnPolicyEngine {
                     shouldKillSwitchBeActive = false,
                     captiveElapsedSeconds = elapsedInt,
                     isCorporateNetwork = false,
-                    isTrustedSsid = isTrusted,
+                    isTrustedSsid = isEffectiveTrusted,
                     needCorporateRecheck = needCorporateRecheck,
                     networkChanged = networkChanged,
-                    reason = "Captive portal detected; grace window ${elapsedInt}s/${timeout}s"
+                    reason = "Captive portal detected; grace window ${elapsedInt}s/${timeout}s ($validationTag)"
                 )
-            } else if (isTrusted) {
+            } else if (isEffectiveTrusted) {
                 trustedFallbackActive = true
                 VpnPolicyDecision(
                     state = VpnPolicyState.TRUSTED_FALLBACK,
@@ -216,9 +235,14 @@ class VpnPolicyEngine {
                     isCorporateNetwork = false,
                     isTrustedSsid = true,
                     networkChanged = networkChanged,
-                    reason = "Captive portal timeout on trusted SSID (${network.ssid}); fallback enabled"
+                    reason = "Captive portal timeout on trusted SSID (${network.ssid}); fallback enabled ($validationTag)"
                 )
             } else {
+                val targetDesc = if (isTrustedSsidMatch) {
+                    "unvalidated trusted SSID (${network.ssid})"
+                } else {
+                    "untrusted network"
+                }
                 VpnPolicyDecision(
                     state = VpnPolicyState.KILLSWITCH_ENFORCED,
                     shouldTunnelBeUp = true,
@@ -228,7 +252,7 @@ class VpnPolicyEngine {
                     isTrustedSsid = false,
                     needCorporateRecheck = needCorporateRecheck,
                     networkChanged = networkChanged,
-                    reason = "Captive portal timeout on untrusted network; kill switch enforced"
+                    reason = "Captive portal timeout on $targetDesc ($validationTag); kill switch enforced"
                 )
             }
         }
@@ -236,8 +260,8 @@ class VpnPolicyEngine {
         // 6. Normal network evaluation: keep tunnel UP and check health.
         if (wgHealthy) {
             // Re-verify corporate network after handshake if DNS wasn't ready initially
-            // (matches wg0-captive-wait.sh line 189).
-            if (!corporateCheckResolved && corporateProbeResult == true) {
+            // (matches wg0-captive-wait.sh line 189), only on a validated network.
+            if (network.isValidated && !corporateCheckResolved && corporateProbeResult == true) {
                 corporateCheckResolved = true
                 atHome = true
                 return VpnPolicyDecision(
@@ -245,9 +269,9 @@ class VpnPolicyEngine {
                     shouldTunnelBeUp = false,
                     shouldKillSwitchBeActive = false,
                     isCorporateNetwork = true,
-                    isTrustedSsid = isTrusted,
+                    isTrustedSsid = isEffectiveTrusted,
                     networkChanged = networkChanged,
-                    reason = "Corporate network confirmed after handshake"
+                    reason = "Corporate network confirmed after handshake ($validationTag)"
                 )
             }
             wgEverUp = true
@@ -258,16 +282,16 @@ class VpnPolicyEngine {
                 shouldKillSwitchBeActive = true,
                 captiveElapsedSeconds = elapsedInt,
                 isCorporateNetwork = false,
-                isTrustedSsid = isTrusted,
+                isTrustedSsid = isEffectiveTrusted,
                 needCorporateRecheck = needCorporateRecheck,
                 networkChanged = networkChanged,
-                reason = "WireGuard connected and healthy"
+                reason = "WireGuard connected and healthy ($validationTag)"
             )
         }
 
-        // Tunnel not healthy: increment failure count and apply trusted vs untrusted policy.
-        wgFailCount += 1
-        if (isTrusted) {
+        // 7a. Validated trusted SSID: apply existing 20s initial / 3 drop fallback policy.
+        if (isEffectiveTrusted) {
+            wgFailCount += 1
             val droppedAfterUp = wgEverUp && wgFailCount >= TRUSTED_DROP_FAILS
             val failedInitialConnect = !wgEverUp && elapsed >= TRUSTED_CONNECT_TIMEOUT_SECONDS
             if (droppedAfterUp || failedInitialConnect) {
@@ -285,7 +309,7 @@ class VpnPolicyEngine {
                     isCorporateNetwork = false,
                     isTrustedSsid = true,
                     networkChanged = networkChanged,
-                    reason = "$detail; releasing network"
+                    reason = "$detail ($validationTag); releasing network"
                 )
             }
             return VpnPolicyDecision(
@@ -297,13 +321,55 @@ class VpnPolicyEngine {
                 isTrustedSsid = true,
                 needCorporateRecheck = needCorporateRecheck,
                 networkChanged = networkChanged,
-                reason = "Waiting for WireGuard on trusted SSID (${elapsedInt}s)"
+                reason = "Waiting for WireGuard on trusted SSID (${elapsedInt}s, $validationTag)"
             )
         }
 
-        // Untrusted network: grace window before kill switch kicks in.
+        // 7b. Trusted SSID without Android validation: never fall back open; short grace only on fresh association.
+        if (isTrustedSsidMatch && !network.isValidated) {
+            if (!validationLostOnSameNetwork && !wgEverUp && elapsed < VALIDATION_GRACE_SECONDS) {
+                return VpnPolicyDecision(
+                    state = VpnPolicyState.CAPTIVE_GRACE,
+                    shouldTunnelBeUp = false,
+                    shouldKillSwitchBeActive = false,
+                    captiveElapsedSeconds = elapsedInt,
+                    isCorporateNetwork = false,
+                    isTrustedSsid = false,
+                    needCorporateRecheck = false,
+                    networkChanged = networkChanged,
+                    reason = "Waiting for network validation on trusted SSID (${network.ssid}) (${elapsedInt}s/${VALIDATION_GRACE_SECONDS}s, $validationTag)"
+                )
+            }
+            wgFailCount += 1
+            val refresh = (wgFailCount % ENDPOINT_REFRESH_INTERVAL_FAILS) == 0
+            val reason = if (validationLostOnSameNetwork) {
+                "Trusted SSID (${network.ssid}) lost validation ($validationTag); kill switch enforced"
+            } else {
+                "Trusted SSID (${network.ssid}) not validated after ${elapsedInt}s ($validationTag); kill switch enforced"
+            }
+            return VpnPolicyDecision(
+                state = VpnPolicyState.KILLSWITCH_ENFORCED,
+                shouldTunnelBeUp = true,
+                shouldKillSwitchBeActive = true,
+                shouldRefreshEndpoint = refresh,
+                captiveElapsedSeconds = elapsedInt,
+                isCorporateNetwork = false,
+                isTrustedSsid = false,
+                needCorporateRecheck = false,
+                networkChanged = networkChanged,
+                reason = reason
+            )
+        }
+
+        // 7c. Untrusted network: grace window before kill switch kicks in (immediate if validation was lost).
+        wgFailCount += 1
         val refresh = (wgFailCount % ENDPOINT_REFRESH_INTERVAL_FAILS) == 0
-        return if (elapsed >= timeout) {
+        return if (validationLostOnSameNetwork || elapsed >= timeout) {
+            val reason = if (validationLostOnSameNetwork) {
+                "Untrusted network lost validation ($validationTag); kill switch enforced"
+            } else {
+                "Untrusted network timeout (${elapsedInt}s/${timeout}s, $validationTag); kill switch enforced"
+            }
             VpnPolicyDecision(
                 state = VpnPolicyState.KILLSWITCH_ENFORCED,
                 shouldTunnelBeUp = true,
@@ -314,7 +380,7 @@ class VpnPolicyEngine {
                 isTrustedSsid = false,
                 needCorporateRecheck = needCorporateRecheck,
                 networkChanged = networkChanged,
-                reason = "Untrusted network timeout (${elapsedInt}s/${timeout}s); kill switch enforced"
+                reason = reason
             )
         } else {
             VpnPolicyDecision(
@@ -327,12 +393,21 @@ class VpnPolicyEngine {
                 isTrustedSsid = false,
                 needCorporateRecheck = needCorporateRecheck,
                 networkChanged = networkChanged,
-                reason = "Connecting WireGuard / portal grace (${elapsedInt}s/${timeout}s)"
+                reason = "Connecting WireGuard / portal grace (${elapsedInt}s/${timeout}s, $validationTag)"
             )
         }
     }
 
+    private fun extractBaseSignature(signature: String): String {
+        return when {
+            signature.endsWith("|v1") -> signature.removeSuffix("|v1")
+            signature.endsWith("|v0") -> signature.removeSuffix("|v0")
+            else -> signature
+        }
+    }
+
     companion object {
+        const val VALIDATION_GRACE_SECONDS = 10L
         const val TRUSTED_CONNECT_TIMEOUT_SECONDS = 20L
         const val TRUSTED_DROP_FAILS = 3
         const val ENDPOINT_REFRESH_INTERVAL_FAILS = 5

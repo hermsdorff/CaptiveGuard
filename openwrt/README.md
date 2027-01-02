@@ -46,6 +46,8 @@ This creates `/etc/captiveguard/profiles/usuario@gmail.com.json` (`chmod 600`) c
 
 You can also hand-edit JSON files using the structured `wireguard` format shown in [usuario@gmail.com.json.example](etc/captiveguard/profiles/usuario@gmail.com.json.example).
 
+To allow a device to remove CaptiveGuard as Device Owner from the app UI, explicitly set `"allow_self_deprovision": true` in that user's profile JSON (defaults to `false` when omitted; the **Remove Device Owner** button stays visible in the app but disabled unless this flag is explicitly `true` in the synced profile).
+
 ## Testing with `curl` (from LAN or inside `wg0`)
 
 ```sh

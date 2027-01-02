@@ -21,7 +21,13 @@ class BootCompletedReceiver : BroadcastReceiver() {
                     hasSyncedAccount = app.settingsRepository.hasSyncedCloudConfig()
                 )
             }
-            runCatching { CaptiveGuardMonitorService.start(context) }
+            AppGuardWorkScheduler.ensurePeriodicScheduled(context)
+            val started = runCatching {
+                CaptiveGuardMonitorService.start(context, CaptiveGuardMonitorService.ACTION_BOOT_START)
+            }.isSuccess
+            if (!started) {
+                AppGuardWorkScheduler.enqueueExpeditedCheck(context, action)
+            }
         }
     }
 }

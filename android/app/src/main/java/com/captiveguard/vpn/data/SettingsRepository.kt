@@ -52,6 +52,7 @@ class SettingsRepository(private val context: Context) {
             .putBoolean(KEY_DISALLOW_MODIFY_ACCOUNTS, normalized.disallowModifyAccounts)
             .putInt(KEY_SYNC_INTERVAL_SECONDS, normalized.clampedSyncIntervalSeconds)
             .putBoolean(KEY_UI_READ_ONLY, normalized.uiReadOnly)
+            .putBoolean(KEY_ALLOW_SELF_DEPROVISION, normalized.allowSelfDeprovision)
             .apply()
         _settings.value = loadSettings()
         return _settings.value
@@ -148,7 +149,8 @@ class SettingsRepository(private val context: Context) {
                 CaptiveGuardSettings.MIN_SYNC_INTERVAL_SECONDS,
                 CaptiveGuardSettings.MAX_SYNC_INTERVAL_SECONDS
             ),
-            uiReadOnly = prefs.getBoolean(KEY_UI_READ_ONLY, false)
+            uiReadOnly = prefs.getBoolean(KEY_UI_READ_ONLY, false),
+            allowSelfDeprovision = prefs.getBoolean(KEY_ALLOW_SELF_DEPROVISION, false)
         )
 
         val restrictions = readManagedRestrictions() ?: return base
@@ -262,6 +264,7 @@ class SettingsRepository(private val context: Context) {
         private const val KEY_DISALLOW_MODIFY_ACCOUNTS = "disallow_modify_accounts"
         private const val KEY_SYNC_INTERVAL_SECONDS = "sync_interval_seconds"
         private const val KEY_UI_READ_ONLY = "ui_read_only"
+        private const val KEY_ALLOW_SELF_DEPROVISION = "allow_self_deprovision"
         private const val KEY_SELECTED_GOOGLE_ACCOUNT = "selected_google_account"
         private const val KEY_LAST_CLOUD_ETAG = "last_cloud_etag"
         private const val KEY_LAST_CLOUD_SYNC_MS = "last_cloud_sync_ms"

@@ -1,5 +1,6 @@
 package com.captiveguard.vpn
 
+import com.captiveguard.vpn.data.TransportType
 import com.captiveguard.vpn.vpn.PolicyNetworkInput
 import com.captiveguard.vpn.vpn.VpnPolicyEngine
 import com.captiveguard.vpn.vpn.VpnPolicyState
@@ -14,12 +15,16 @@ class VpnPolicyEngineTest {
         id: String = "net1",
         gw: String = "192.168.1.1",
         ssid: String = "PublicCafe",
-        captive: Boolean = false
+        captive: Boolean = false,
+        validated: Boolean = true,
+        transport: TransportType = TransportType.WIFI
     ) = PolicyNetworkInput(
         hasNetwork = true,
-        signature = "$id|$gw|$ssid",
+        signature = "$id|$gw|$ssid|${if (validated) "v1" else "v0"}",
         ssid = ssid,
-        hasCaptivePortal = captive
+        hasCaptivePortal = captive,
+        isValidated = validated,
+        transport = transport
     )
 
     @Test
@@ -208,5 +213,202 @@ class VpnPolicyEngineTest {
         val trustedTimeout = engine.evaluateTick(portalTrusted, 325L, false, 120, setOf("PartnerHotel"), false, null)
         assertEquals(VpnPolicyState.TRUSTED_FALLBACK, trustedTimeout.state)
         assertFalse(trustedTimeout.shouldKillSwitchBeActive)
+    }
+
+    @Test
+    fun unvalidatedTrustedSsidUsesShortGraceThenEnforcesKillSwitchNeverFallback() {
+        val engine = VpnPolicyEngine()
+        val trusted = setOf("CorpWifi")
+        val unvalidated = wifiNet(id = "net1", ssid = "CorpWifi", validated = false)
+
+        val t0 = engine.evaluateTick(unvalidated, 100L, false, 300, trusted, false, null)
+        assertEquals(VpnPolicyState.CAPTIVE_GRACE, t0.state)
+        assertFalse(t0.shouldTunnelBeUp)
+        assertFalse(t0.shouldKillSwitchBeActive)
+        assertTrue(t0.reason.contains("isValidated=false"))
+
+        val t9 = engine.evaluateTick(unvalidated, 109L, false, 300, trusted, false, null)
+        assertEquals(VpnPolicyState.CAPTIVE_GRACE, t9.state)
+        assertFalse(t9.shouldTunnelBeUp)
+        assertFalse(t9.shouldKillSwitchBeActive)
+
+        val t10 = engine.evaluateTick(unvalidated, 110L, false, 300, trusted, false, null)
+        assertEquals(VpnPolicyState.KILLSWITCH_ENFORCED, t10.state)
+        assertTrue(t10.shouldTunnelBeUp)
+        assertTrue(t10.shouldKillSwitchBeActive)
+        assertFalse(engine.isTrustedFallbackActive)
+        assertTrue(t10.reason.contains("isValidated=false"))
+
+        // Past the 20s trusted connect timeout it must still stay fail-closed.
+        val t25 = engine.evaluateTick(unvalidated, 125L, false, 300, trusted, false, null)
+        assertEquals(VpnPolicyState.KILLSWITCH_ENFORCED, t25.state)
+        assertTrue(t25.shouldTunnelBeUp)
+        assertTrue(t25.shouldKillSwitchBeActive)
+        assertFalse(engine.isTrustedFallbackActive)
+
+        // Once WireGuard comes up, state moves to CONNECTED with kill switch active.
+        val connected = engine.evaluateTick(unvalidated, 128L, false, 300, trusted, true, null)
+        assertEquals(VpnPolicyState.CONNECTED, connected.state)
+        assertTrue(connected.shouldTunnelBeUp)
+        assertTrue(connected.shouldKillSwitchBeActive)
+        assertTrue(connected.reason.contains("isValidated=false"))
+    }
+
+    @Test
+    fun unvalidatedCorporateNetworkNeverDisablesTunnelOrKillSwitch() {
+        val engine = VpnPolicyEngine()
+        val trusted = setOf("CorpWifi")
+        val unvalidated = wifiNet(id = "net1", ssid = "CorpWifi", validated = false)
+
+        // Before handshake (even with corporateProbeResult = true)
+        val t0 = engine.evaluateTick(unvalidated, 0L, false, 300, trusted, false, true)
+        assertEquals(VpnPolicyState.CAPTIVE_GRACE, t0.state)
+        assertFalse(t0.isCorporateNetwork)
+        assertFalse(t0.needCorporateRecheck)
+
+        val t10 = engine.evaluateTick(unvalidated, 10L, false, 300, trusted, false, true)
+        assertEquals(VpnPolicyState.KILLSWITCH_ENFORCED, t10.state)
+        assertFalse(t10.isCorporateNetwork)
+        assertTrue(t10.shouldTunnelBeUp)
+        assertTrue(t10.shouldKillSwitchBeActive)
+        assertFalse(engine.isAtHome)
+
+        // After handshake (wgHealthy = true) corporateProbeResult = true still must NOT release tunnel
+        val connected = engine.evaluateTick(unvalidated, 15L, false, 300, trusted, true, true)
+        assertEquals(VpnPolicyState.CONNECTED, connected.state)
+        assertFalse(connected.isCorporateNetwork)
+        assertTrue(connected.shouldTunnelBeUp)
+        assertTrue(connected.shouldKillSwitchBeActive)
+        assertFalse(engine.isAtHome)
+        assertTrue(connected.reason.contains("isValidated=false"))
+    }
+
+    @Test
+    fun validatedToUnvalidatedTransitionOnCorporateAndTrustedClearsStateAndEnforcesKillSwitch() {
+        // Path 1: corporate network loses validation (even when caller passes raw signature without |v1/|v0)
+        val corpEngine = VpnPolicyEngine()
+        val rawSig = "net1|192.168.1.1|CorpWifi"
+        val corpValidated = PolicyNetworkInput(
+            hasNetwork = true,
+            signature = rawSig,
+            ssid = "CorpWifi",
+            hasCaptivePortal = false,
+            isValidated = true,
+            transport = TransportType.WIFI
+        )
+        val corpUnvalidated = corpValidated.copy(isValidated = false)
+
+        val onCorp = corpEngine.evaluateTick(corpValidated, 100L, false, 300, setOf("CorpWifi"), false, true)
+        assertEquals(VpnPolicyState.ON_CORPORATE_NETWORK, onCorp.state)
+        assertTrue(corpEngine.isAtHome)
+
+        val lostValidationCorp = corpEngine.evaluateTick(corpUnvalidated, 105L, false, 300, setOf("CorpWifi"), false, true)
+        assertEquals(VpnPolicyState.KILLSWITCH_ENFORCED, lostValidationCorp.state)
+        assertTrue(lostValidationCorp.networkChanged)
+        assertTrue(lostValidationCorp.shouldTunnelBeUp)
+        assertTrue(lostValidationCorp.shouldKillSwitchBeActive)
+        assertFalse(corpEngine.isAtHome)
+        assertTrue(lostValidationCorp.reason.contains("isValidated=false"))
+
+        val corpRecoveredWg = corpEngine.evaluateTick(corpUnvalidated, 108L, false, 300, setOf("CorpWifi"), true, true)
+        assertEquals(VpnPolicyState.CONNECTED, corpRecoveredWg.state)
+        assertTrue(corpRecoveredWg.shouldTunnelBeUp)
+        assertTrue(corpRecoveredWg.shouldKillSwitchBeActive)
+
+        // Path 2: trusted fallback loses validation
+        val fallbackEngine = VpnPolicyEngine()
+        val trusted = setOf("CorpWifi")
+        val trustedValidated = wifiNet(id = "net2", ssid = "CorpWifi", validated = true)
+        val trustedUnvalidated = wifiNet(id = "net2", ssid = "CorpWifi", validated = false)
+
+        fallbackEngine.evaluateTick(trustedValidated, 0L, false, 300, trusted, false, false)
+        val fb = fallbackEngine.evaluateTick(trustedValidated, 20L, false, 300, trusted, false, false)
+        assertEquals(VpnPolicyState.TRUSTED_FALLBACK, fb.state)
+        assertTrue(fallbackEngine.isTrustedFallbackActive)
+
+        val lostValidationFb = fallbackEngine.evaluateTick(trustedUnvalidated, 25L, false, 300, trusted, false, false)
+        assertEquals(VpnPolicyState.KILLSWITCH_ENFORCED, lostValidationFb.state)
+        assertTrue(lostValidationFb.networkChanged)
+        assertTrue(lostValidationFb.shouldTunnelBeUp)
+        assertTrue(lostValidationFb.shouldKillSwitchBeActive)
+        assertFalse(fallbackEngine.isTrustedFallbackActive)
+        assertTrue(lostValidationFb.reason.contains("isValidated=false"))
+    }
+
+    @Test
+    fun unvalidatedToValidatedTransitionAllowsCorporateAndTrustedBehavior() {
+        val engine = VpnPolicyEngine()
+        val trusted = setOf("CorpWifi")
+        val unvalidated = wifiNet(id = "net1", ssid = "CorpWifi", validated = false)
+        val validated = wifiNet(id = "net1", ssid = "CorpWifi", validated = true)
+
+        engine.evaluateTick(unvalidated, 0L, false, 300, trusted, false, null)
+        val enforced = engine.evaluateTick(unvalidated, 12L, false, 300, trusted, false, null)
+        assertEquals(VpnPolicyState.KILLSWITCH_ENFORCED, enforced.state)
+
+        val backToValidatedCorp = engine.evaluateTick(validated, 15L, false, 300, trusted, false, true)
+        assertEquals(VpnPolicyState.ON_CORPORATE_NETWORK, backToValidatedCorp.state)
+        assertTrue(backToValidatedCorp.networkChanged)
+        assertFalse(backToValidatedCorp.shouldTunnelBeUp)
+        assertFalse(backToValidatedCorp.shouldKillSwitchBeActive)
+        assertTrue(backToValidatedCorp.reason.contains("isValidated=true"))
+
+        // Also verify validated trusted non-corporate behavior works after transition.
+        val engine2 = VpnPolicyEngine()
+        engine2.evaluateTick(unvalidated, 0L, false, 300, trusted, false, null)
+        assertEquals(VpnPolicyState.KILLSWITCH_ENFORCED, engine2.evaluateTick(unvalidated, 12L, false, 300, trusted, false, null).state)
+        val tValid = engine2.evaluateTick(validated, 15L, false, 300, trusted, false, false)
+        assertEquals(VpnPolicyState.CAPTIVE_GRACE, tValid.state)
+        assertTrue(tValid.isTrustedSsid)
+        assertTrue(tValid.reason.contains("isValidated=true"))
+        val tFallback = engine2.evaluateTick(validated, 35L, false, 300, trusted, false, false)
+        assertEquals(VpnPolicyState.TRUSTED_FALLBACK, tFallback.state)
+        assertTrue(tFallback.reason.contains("isValidated=true"))
+    }
+
+    @Test
+    fun normalReconnectionOnTrustedCorporateNetworkDoesNotOscillate() {
+        val engine = VpnPolicyEngine()
+        val trusted = setOf("CorpWifi")
+
+        val noNet = engine.evaluateTick(PolicyNetworkInput(false, "", "", false), 0L, false, 300, trusted, false, null)
+        assertEquals(VpnPolicyState.NO_NETWORK, noNet.state)
+        assertFalse(noNet.shouldTunnelBeUp)
+        assertFalse(noNet.shouldKillSwitchBeActive)
+
+        val associating = engine.evaluateTick(wifiNet(id = "net1", ssid = "CorpWifi", validated = false), 1L, false, 300, trusted, false, null)
+        assertEquals(VpnPolicyState.CAPTIVE_GRACE, associating.state)
+        assertFalse(associating.shouldTunnelBeUp)
+        assertFalse(associating.shouldKillSwitchBeActive)
+
+        val stillValidating = engine.evaluateTick(wifiNet(id = "net1", ssid = "CorpWifi", validated = false), 4L, false, 300, trusted, false, null)
+        assertEquals(VpnPolicyState.CAPTIVE_GRACE, stillValidating.state)
+        assertFalse(stillValidating.shouldTunnelBeUp)
+        assertFalse(stillValidating.shouldKillSwitchBeActive)
+
+        val validatedCorp = engine.evaluateTick(wifiNet(id = "net1", ssid = "CorpWifi", validated = true), 5L, false, 300, trusted, false, true)
+        assertEquals(VpnPolicyState.ON_CORPORATE_NETWORK, validatedCorp.state)
+        assertFalse(validatedCorp.shouldTunnelBeUp)
+        assertFalse(validatedCorp.shouldKillSwitchBeActive)
+    }
+
+    @Test
+    fun captivePortalOnUnvalidatedTrustedSsidEnforcesKillSwitchAfterTimeout() {
+        val engine = VpnPolicyEngine()
+        val trusted = setOf("PartnerHotel")
+        val portalTrustedUnvalidated = wifiNet(id = "p3", ssid = "PartnerHotel", captive = true, validated = false)
+
+        val duringGrace = engine.evaluateTick(portalTrustedUnvalidated, 0L, false, 120, trusted, false, null)
+        assertEquals(VpnPolicyState.CAPTIVE_GRACE, duringGrace.state)
+        assertFalse(duringGrace.shouldTunnelBeUp)
+        assertFalse(duringGrace.shouldKillSwitchBeActive)
+        assertTrue(duringGrace.reason.contains("isValidated=false"))
+
+        val afterTimeout = engine.evaluateTick(portalTrustedUnvalidated, 125L, false, 120, trusted, false, null)
+        assertEquals(VpnPolicyState.KILLSWITCH_ENFORCED, afterTimeout.state)
+        assertTrue(afterTimeout.shouldTunnelBeUp)
+        assertTrue(afterTimeout.shouldKillSwitchBeActive)
+        assertFalse(engine.isTrustedFallbackActive)
+        assertTrue(afterTimeout.reason.contains("isValidated=false"))
     }
 }

@@ -32,7 +32,8 @@ data class CaptiveGuardSettings(
     val disallowSafeBoot: Boolean = true,
     val disallowModifyAccounts: Boolean = false,
     val syncIntervalSeconds: Int = DEFAULT_SYNC_INTERVAL_SECONDS,
-    val uiReadOnly: Boolean = false
+    val uiReadOnly: Boolean = false,
+    val allowSelfDeprovision: Boolean = false
 ) {
     val trustedSsids: Set<String>
         get() = TrustedSsidParser.parseList(trustedSsidsRaw)
@@ -103,8 +104,11 @@ data class NetworkSnapshot(
     val hasNetwork: Boolean
         get() = transport != TransportType.NONE && networkId.isNotEmpty()
 
-    val signature: String
+    val baseSignature: String
         get() = "$networkId|$defaultGatewayIpv4|$ssid"
+
+    val signature: String
+        get() = "$baseSignature|${if (isValidated) "v1" else "v0"}"
 }
 
 data class DeviceOwnerStatus(
@@ -147,7 +151,10 @@ data class RuntimeStatus(
     val lastCloudSyncEpochMs: Long = 0L,
     val lastCloudSyncStatus: String = "",
     val isSyncingCloud: Boolean = false,
-    val isPolicyReadOnly: Boolean = false
+    val isPolicyReadOnly: Boolean = false,
+    val monitorServiceRunning: Boolean = false,
+    val serviceHeartbeat: ServiceHeartbeat = ServiceHeartbeat(),
+    val canSelfDeprovision: Boolean = false
 )
 
 enum class EventCategory {
