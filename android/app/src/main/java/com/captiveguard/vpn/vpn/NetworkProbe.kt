@@ -13,6 +13,10 @@ import com.captiveguard.vpn.data.NetworkSnapshot
 import com.captiveguard.vpn.data.TransportType
 import com.captiveguard.vpn.data.TrustedSsidParser
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.withContext
 import okhttp3.Dns
 import okhttp3.OkHttpClient
@@ -59,27 +63,36 @@ internal object PhysicalNetworkSelector {
     }
 }
 
+internal fun hasMaterialNetworkChange(previous: NetworkSnapshot, current: NetworkSnapshot): Boolean {
+    return previous != current
+}
+
 class NetworkProbe(private val context: Context) {
 
     private val connectivityManager =
         context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
 
     private val stateRef = AtomicReference(NetworkState())
+    private val _networkChanges = MutableSharedFlow<NetworkState>(
+        extraBufferCapacity = 1,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+    val networkChanges: SharedFlow<NetworkState> = _networkChanges.asSharedFlow()
     private var registered = false
 
     private val networkCallback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         object : ConnectivityManager.NetworkCallback(FLAG_INCLUDE_LOCATION_INFO) {
-            override fun onAvailable(network: Network) = refreshNetworkState()
-            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = refreshNetworkState()
-            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) = refreshNetworkState()
-            override fun onLost(network: Network) = refreshNetworkState()
+            override fun onAvailable(network: Network) = refreshNetworkState(notifyOnChange = true)
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = refreshNetworkState(notifyOnChange = true)
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) = refreshNetworkState(notifyOnChange = true)
+            override fun onLost(network: Network) = refreshNetworkState(notifyOnChange = true)
         }
     } else {
         object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) = refreshNetworkState()
-            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = refreshNetworkState()
-            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) = refreshNetworkState()
-            override fun onLost(network: Network) = refreshNetworkState()
+            override fun onAvailable(network: Network) = refreshNetworkState(notifyOnChange = true)
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) = refreshNetworkState(notifyOnChange = true)
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) = refreshNetworkState(notifyOnChange = true)
+            override fun onLost(network: Network) = refreshNetworkState(notifyOnChange = true)
         }
     }
 
@@ -95,7 +108,7 @@ class NetworkProbe(private val context: Context) {
         } catch (_: Exception) {
             registered = false
         }
-        refreshNetworkState()
+        refreshNetworkState(notifyOnChange = false)
     }
 
     fun stop() {
@@ -109,7 +122,7 @@ class NetworkProbe(private val context: Context) {
     }
 
     fun getState(): NetworkState {
-        refreshNetworkState()
+        refreshNetworkState(notifyOnChange = false)
         return stateRef.get()
     }
 
@@ -122,7 +135,7 @@ class NetworkProbe(private val context: Context) {
     }
 
     @Suppress("DEPRECATION")
-    private fun refreshNetworkState() {
+    private fun refreshNetworkState(notifyOnChange: Boolean = false) {
         val allNetworks = try {
             connectivityManager.allNetworks.toList()
         } catch (_: Exception) {
@@ -153,7 +166,13 @@ class NetworkProbe(private val context: Context) {
 
         val selected = PhysicalNetworkSelector.selectBest(candidates)
         if (selected == null) {
-            stateRef.set(NetworkState())
+            val emptyState = NetworkState()
+            val previous = stateRef.getAndSet(emptyState)
+            if (notifyOnChange && (hasMaterialNetworkChange(previous.snapshot, emptyState.snapshot) ||
+                    previous.physicalNetwork != emptyState.physicalNetwork)
+            ) {
+                _networkChanges.tryEmit(emptyState)
+            }
             return
         }
 
@@ -193,7 +212,13 @@ class NetworkProbe(private val context: Context) {
             hasCaptivePortal = selected.hasCaptivePortal,
             isValidated = selected.isValidated
         )
-        stateRef.set(NetworkState(snapshot = snapshot, physicalNetwork = chosen))
+        val nextState = NetworkState(snapshot = snapshot, physicalNetwork = chosen)
+        val previous = stateRef.getAndSet(nextState)
+        if (notifyOnChange && (hasMaterialNetworkChange(previous.snapshot, nextState.snapshot) ||
+                previous.physicalNetwork != nextState.physicalNetwork)
+        ) {
+            _networkChanges.tryEmit(nextState)
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -341,39 +366,8 @@ class NetworkProbe(private val context: Context) {
         return null
     }
 
-    /**
-     * Checks whether the optional `WG_GW` gateway IP responds to ICMP ping inside the tunnel.
-     */
-    suspend fun checkWgGatewayReachable(wgGatewayIp: String): Boolean = withContext(Dispatchers.IO) {
-        val target = wgGatewayIp.trim()
-        if (target.isEmpty()) return@withContext false
-        if (!SAFE_HOST_REGEX.matches(target)) return@withContext false
-        val pingOk = try {
-            val proc = ProcessBuilder("/system/bin/ping", "-c", "1", "-W", "2", target)
-                .redirectErrorStream(true)
-                .start()
-            val finished = proc.waitFor(3, TimeUnit.SECONDS)
-            if (!finished) {
-                proc.destroyForcibly()
-                false
-            } else {
-                proc.exitValue() == 0
-            }
-        } catch (_: Exception) {
-            false
-        }
-        if (pingOk) return@withContext true
-
-        return@withContext try {
-            InetAddress.getByName(target).isReachable(2000)
-        } catch (_: Exception) {
-            false
-        }
-    }
-
     companion object {
         private val IPV4_REGEX = Regex("""^(?:\d{1,3}\.){3}\d{1,3}$""")
-        private val SAFE_HOST_REGEX = Regex("""^[a-zA-Z0-9._:-]+$""")
         private val PUBLIC_IP_URLS = listOf(
             "https://api.ipify.org",
             "https://ifconfig.me/ip"

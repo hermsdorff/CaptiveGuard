@@ -97,4 +97,32 @@ class ServiceHeartbeatTest {
             )
         )
     }
+
+    @Test
+    fun defaultStaleThresholdToleratesIdle60sWatchdogInterval() {
+        assertEquals(180_000L, ServiceHealthEvaluator.DEFAULT_STALE_THRESHOLD_MS)
+        val hb = ServiceHeartbeat(lastHeartbeatEpochMs = 100_000L)
+
+        assertTrue(
+            ServiceHealthEvaluator.isServiceAlive(
+                heartbeat = hb,
+                serviceRunningInProcess = true,
+                nowEpochMs = 160_000L
+            )
+        )
+        assertTrue(
+            ServiceHealthEvaluator.isServiceAlive(
+                heartbeat = hb,
+                serviceRunningInProcess = true,
+                nowEpochMs = 220_000L
+            )
+        )
+        assertFalse(
+            ServiceHealthEvaluator.isServiceAlive(
+                heartbeat = hb,
+                serviceRunningInProcess = true,
+                nowEpochMs = 281_000L
+            )
+        )
+    }
 }

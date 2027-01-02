@@ -3,11 +3,14 @@ package com.captiveguard.vpn.service
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.VpnService
 import android.os.Build
+import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -19,20 +22,34 @@ import com.captiveguard.vpn.MainActivity
 import com.captiveguard.vpn.R
 import com.captiveguard.vpn.admin.DeviceOwnerController
 import com.captiveguard.vpn.admin.ProvisioningPolicyResolver
+import com.captiveguard.vpn.appguard.CaptiveGuardAccessibilityService
 import com.captiveguard.vpn.appguard.PackageInstallMonitor
 import com.captiveguard.vpn.appguard.UsageStatsForegroundPoller
 import com.captiveguard.vpn.cloud.CloudSyncResult
+import com.captiveguard.vpn.data.DeviceOwnerStatus
 import com.captiveguard.vpn.data.EventCategory
 import com.captiveguard.vpn.data.TransportType
+import com.captiveguard.vpn.vpn.ForegroundPollPolicy
 import com.captiveguard.vpn.vpn.PolicyNetworkInput
 import com.captiveguard.vpn.vpn.VpnPolicyEngine
 import com.captiveguard.vpn.vpn.VpnPolicyState
+import com.captiveguard.vpn.vpn.WatchdogDeadlineCalculator
+import com.captiveguard.vpn.vpn.WatchdogTrigger
+import com.captiveguard.vpn.vpn.WireGuardHealthEvaluator
 import com.captiveguard.vpn.vpn.WireGuardTunnelController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 class CaptiveGuardMonitorService : LifecycleService() {
 
@@ -41,7 +58,14 @@ class CaptiveGuardMonitorService : LifecycleService() {
     private lateinit var usagePoller: UsageStatsForegroundPoller
     private lateinit var installMonitor: PackageInstallMonitor
 
+    private val watchdogEvents = Channel<WatchdogTrigger>(Channel.CONFLATED)
+    private val isScreenInteractiveFlow = MutableStateFlow(true)
+    private var screenReceiverRegistered = false
+
     private var watchdogJob: Job? = null
+    private var networkObserverJob: Job? = null
+    private var networkDebounceJob: Job? = null
+    private var settingsObserverJob: Job? = null
     private var foregroundPollJob: Job? = null
     private var periodicScanJob: Job? = null
     private var cloudSyncJob: Job? = null
@@ -52,7 +76,33 @@ class CaptiveGuardMonitorService : LifecycleService() {
     private var lastNetworkSignature: String = ""
     private var lastTransport: TransportType = TransportType.NONE
     private var cachedCorporateProbe: Boolean? = null
+    private var corporateProbeRetryCount: Int = 0
     private var cachedPublicIp: String = ""
+    private var lastNotificationText: String = ""
+    private var cachedDeviceOwnerStatus: DeviceOwnerStatus? = null
+    private var cachedResolvedAccount: String = ""
+    private var lastSlowMetadataRefreshMs: Long = 0L
+    private var lastEffectiveKillSwitch: Boolean? = null
+    @Volatile
+    private var deviceOwnerStatusDirty: Boolean = true
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
+                    isScreenInteractiveFlow.value = true
+                    wakeWatchdog(WatchdogTrigger.SCREEN_ON)
+                }
+                Intent.ACTION_SCREEN_OFF -> {
+                    isScreenInteractiveFlow.value = false
+                }
+            }
+        }
+    }
+
+    private fun wakeWatchdog(trigger: WatchdogTrigger) {
+        watchdogEvents.trySend(trigger)
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -60,6 +110,10 @@ class CaptiveGuardMonitorService : LifecycleService() {
         app = applicationContext as CaptiveGuardApp
         usagePoller = UsageStatsForegroundPoller(this)
         installMonitor = PackageInstallMonitor(this, app.appGuardCoordinator, lifecycleScope)
+
+        val powerManager = getSystemService(PowerManager::class.java)
+        isScreenInteractiveFlow.value = runCatching { powerManager?.isInteractive ?: true }.getOrDefault(true)
+        registerScreenReceiver()
 
         val unexpectedDeath = app.serviceHeartbeatStore.recordServiceStart(
             pid = android.os.Process.myPid(),
@@ -81,10 +135,14 @@ class CaptiveGuardMonitorService : LifecycleService() {
         }
         AppGuardWorkScheduler.ensurePeriodicScheduled(this)
 
-        startAsForeground(buildStatusNotification(getString(R.string.notif_initializing)))
+        val initialNotifText = getString(R.string.notif_initializing)
+        lastNotificationText = initialNotifText
+        startAsForeground(buildStatusNotification(initialNotifText))
         app.networkProbe.start()
         installMonitor.start()
 
+        startNetworkChangeObserver()
+        startSettingsObserver()
         startWatchdogLoop()
         startForegroundPollLoop()
         startPeriodicScanLoop()
@@ -104,6 +162,9 @@ class CaptiveGuardMonitorService : LifecycleService() {
             app.serviceHeartbeatStore.recordStartReason(action)
         }
         when (action) {
+            ACTION_START, ACTION_BOOT_START, ACTION_WORK_WAKEUP -> {
+                wakeWatchdog(WatchdogTrigger.MANUAL_ACTION)
+            }
             ACTION_MANUAL_CONNECT -> handleManualConnect()
             ACTION_MANUAL_DISCONNECT -> handleManualDisconnect()
             ACTION_SCAN_APPS_NOW -> {
@@ -125,7 +186,9 @@ class CaptiveGuardMonitorService : LifecycleService() {
                     settings,
                     hasSyncedAccount = app.settingsRepository.hasSyncedCloudConfig()
                 )
+                deviceOwnerStatusDirty = true
                 app.eventLogStore.add(EventCategory.DEVICE_OWNER, "Policies reapplied manually")
+                wakeWatchdog(WatchdogTrigger.MANUAL_ACTION)
             }
             ACTION_SYNC_CLOUD_CONFIG -> {
                 lifecycleScope.launch(Dispatchers.IO) {
@@ -169,6 +232,9 @@ class CaptiveGuardMonitorService : LifecycleService() {
             )
         }
         val doStatus = app.deviceOwnerController.getStatusSummary()
+        cachedDeviceOwnerStatus = doStatus
+        deviceOwnerStatusDirty = true
+        lastSlowMetadataRefreshMs = SystemClock.elapsedRealtime()
         app.runtimeStatusHolder.update { current ->
             current.copy(
                 deviceOwnerStatus = doStatus,
@@ -182,6 +248,7 @@ class CaptiveGuardMonitorService : LifecycleService() {
                 isPolicyReadOnly = app.settingsRepository.isPolicyReadOnly(doStatus.isDeviceOwner)
             )
         }
+        wakeWatchdog(WatchdogTrigger.MANUAL_ACTION)
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -201,35 +268,85 @@ class CaptiveGuardMonitorService : LifecycleService() {
             )
         }
         watchdogJob?.cancel()
+        networkObserverJob?.cancel()
+        networkDebounceJob?.cancel()
+        settingsObserverJob?.cancel()
         foregroundPollJob?.cancel()
         periodicScanJob?.cancel()
         cloudSyncJob?.cancel()
+        unregisterScreenReceiver()
         installMonitor.stop()
         app.networkProbe.stop()
         super.onDestroy()
     }
 
-    private fun handleManualConnect() {
-        val nowSeconds = SystemClock.elapsedRealtime() / 1000L
-        policyEngine.requestManualStart(nowSeconds)
-        app.eventLogStore.add(EventCategory.VPN, "Manual WireGuard start requested")
-        val raw = app.settingsRepository.settings.value.wireGuardConfigRaw
-        if (raw.isNotBlank() && isVpnPrepared()) {
-            lifecycleScope.launch(Dispatchers.IO) {
-                val physicalNetwork = app.networkProbe.getCurrentPhysicalNetwork()
-                val resolvedIp = resolveEndpointIpOverPhysical(raw, physicalNetwork)
-                app.wireGuardTunnelController.bringUp(raw, resolvedIp).onFailure { err ->
-                    app.eventLogStore.add(EventCategory.VPN, "Failed to start WireGuard: ${err.message}")
+    private fun registerScreenReceiver() {
+        if (screenReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                screenReceiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            screenReceiverRegistered = true
+        }
+    }
+
+    private fun unregisterScreenReceiver() {
+        if (!screenReceiverRegistered) return
+        runCatching { unregisterReceiver(screenReceiver) }
+        screenReceiverRegistered = false
+    }
+
+    private fun startNetworkChangeObserver() {
+        networkObserverJob?.cancel()
+        networkObserverJob = lifecycleScope.launch(Dispatchers.Default) {
+            app.networkProbe.networkChanges.collect {
+                networkDebounceJob?.cancel()
+                networkDebounceJob = launch {
+                    delay(NETWORK_EVENT_DEBOUNCE_MS)
+                    wakeWatchdog(WatchdogTrigger.NETWORK_CHANGED)
                 }
             }
-        } else if (raw.isBlank()) {
+        }
+    }
+
+    private fun startSettingsObserver() {
+        settingsObserverJob?.cancel()
+        settingsObserverJob = lifecycleScope.launch(Dispatchers.Default) {
+            app.settingsRepository.settings
+                .drop(1)
+                .collect {
+                    deviceOwnerStatusDirty = true
+                    wakeWatchdog(WatchdogTrigger.CONFIG_UPDATED)
+                }
+        }
+    }
+
+    private fun handleManualConnect() {
+        val nowSeconds = SystemClock.elapsedRealtime() / 1000L
+        synchronized(policyEngine) {
+            policyEngine.requestManualStart(nowSeconds)
+        }
+        app.eventLogStore.add(EventCategory.VPN, "Manual WireGuard start requested")
+        val raw = app.settingsRepository.settings.value.wireGuardConfigRaw
+        if (raw.isBlank()) {
             app.eventLogStore.add(EventCategory.VPN, "Cannot connect: WireGuard config is empty")
         }
+        wakeWatchdog(WatchdogTrigger.MANUAL_ACTION)
     }
 
     private fun handleManualDisconnect() {
         val settings = app.settingsRepository.settings.value
-        val allowed = policyEngine.requestManualStop(settings.allowManualStop)
+        val allowed = synchronized(policyEngine) {
+            policyEngine.requestManualStop(settings.allowManualStop)
+        }
         if (!allowed) {
             app.eventLogStore.add(
                 EventCategory.VPN,
@@ -238,37 +355,41 @@ class CaptiveGuardMonitorService : LifecycleService() {
             return
         }
         app.eventLogStore.add(EventCategory.VPN, "WireGuard stopped manually (ALLOW_MANUAL_STOP=1)")
-        lifecycleScope.launch(Dispatchers.IO) {
-            app.wireGuardTunnelController.bringDown()
-            app.deviceOwnerController.syncAlwaysOnVpn(lockdownEnabled = false)
-        }
+        deviceOwnerStatusDirty = true
+        wakeWatchdog(WatchdogTrigger.MANUAL_ACTION)
     }
 
     private fun startWatchdogLoop() {
         watchdogJob?.cancel()
         watchdogJob = lifecycleScope.launch(Dispatchers.IO) {
+            var trigger = WatchdogTrigger.INITIAL
             while (isActive) {
-                val loopDelayMs = runCatching { executeWatchdogTick() }.getOrElse { err ->
+                val nextDeadlineMs = runCatching { executeWatchdogTick(trigger) }.getOrElse { err ->
                     app.eventLogStore.add(EventCategory.VPN, "Watchdog error: ${err.message}")
-                    3_000L
+                    WatchdogDeadlineCalculator.FAILING_RECOVERY_DELAY_MS
                 }
-                delay(loopDelayMs)
+                trigger = withTimeoutOrNull(nextDeadlineMs) {
+                    watchdogEvents.receive()
+                } ?: WatchdogTrigger.TIMEOUT
             }
         }
     }
 
-    private suspend fun executeWatchdogTick(): Long {
+    private suspend fun executeWatchdogTick(trigger: WatchdogTrigger): Long {
         val settings = app.settingsRepository.settings.value
         val networkState = app.networkProbe.getState()
         val snapshot = networkState.snapshot
         val physicalNetwork = networkState.physicalNetwork
-        val nowSeconds = SystemClock.elapsedRealtime() / 1000L
+        val nowElapsedMs = SystemClock.elapsedRealtime()
+        val nowSeconds = nowElapsedMs / 1000L
+        val nowEpochMs = System.currentTimeMillis()
 
         if (snapshot.signature != lastNetworkSignature) {
             val previousTransport = lastTransport
             lastNetworkSignature = snapshot.signature
             lastTransport = snapshot.transport
             cachedCorporateProbe = null
+            corporateProbeRetryCount = 0
             cachedPublicIp = ""
             if (snapshot.hasNetwork) {
                 val desc = if (snapshot.ssid.isNotEmpty()) snapshot.ssid else snapshot.transport.name
@@ -281,8 +402,15 @@ class CaptiveGuardMonitorService : LifecycleService() {
             }
         }
 
-        // Probe corporate network (`VPN_HOST`) only on validated networks when we don't yet have a resolved answer.
-        if (snapshot.hasNetwork && snapshot.isValidated && cachedCorporateProbe == null) {
+        // Probe corporate network (`VPN_HOST`) only on validated networks when unresolved
+        // (capped fast retries avoid permanent polling when external IP endpoints are blocked).
+        val shouldAttemptCorporateProbe = snapshot.hasNetwork &&
+            snapshot.isValidated &&
+            cachedCorporateProbe == null &&
+            (corporateProbeRetryCount <= MAX_CORPORATE_FAST_RETRIES ||
+                trigger != WatchdogTrigger.TIMEOUT ||
+                (nowElapsedMs - lastSlowMetadataRefreshMs) >= SLOW_METADATA_REFRESH_MS)
+        if (shouldAttemptCorporateProbe) {
             val probe = app.networkProbe.checkCorporateNetwork(
                 vpnHost = settings.vpnHost,
                 snapshot = snapshot,
@@ -293,56 +421,52 @@ class CaptiveGuardMonitorService : LifecycleService() {
             }
             if (probe.probeReady) {
                 cachedCorporateProbe = probe.isCorporate
+                corporateProbeRetryCount = 0
                 if (probe.isCorporate) {
                     app.eventLogStore.add(
                         EventCategory.NETWORK,
                         "Corporate network detected (VPN_HOST=${settings.vpnHost}, isValidated=${snapshot.isValidated}); keeping WireGuard disabled"
                     )
                 }
+            } else {
+                corporateProbeRetryCount += 1
             }
         }
 
-        val wgUp = app.wireGuardTunnelController.isTunnelUp()
-        val wgHealthy = if (!wgUp) {
-            false
-        } else if (settings.wgGatewayIp.isNotBlank()) {
-            app.networkProbe.checkWgGatewayReachable(settings.wgGatewayIp)
-        } else {
-            true
-        }
-
-        val decision = policyEngine.evaluateTick(
-            network = PolicyNetworkInput(
-                hasNetwork = snapshot.hasNetwork,
-                signature = snapshot.signature,
-                ssid = snapshot.ssid,
-                hasCaptivePortal = snapshot.hasCaptivePortal,
-                isValidated = snapshot.isValidated,
-                transport = snapshot.transport
-            ),
-            nowSeconds = nowSeconds,
-            allowManualStop = settings.allowManualStop,
-            captiveTimeoutSeconds = settings.clampedCaptiveTimeoutSeconds,
-            trustedSsids = settings.trustedSsids,
-            wgHealthy = wgHealthy,
-            corporateProbeResult = cachedCorporateProbe
+        var tunnelHealth = app.wireGuardTunnelController.getTunnelHealth()
+        val wgUp = tunnelHealth.isUp
+        val wgHealthy = WireGuardHealthEvaluator.isHandshakeHealthy(
+            isTunnelUp = wgUp,
+            lastHandshakeEpochMs = tunnelHealth.lastHandshakeEpochMs,
+            nowEpochMs = nowEpochMs
         )
 
-        if (decision.needCorporateRecheck && snapshot.hasNetwork && snapshot.isValidated) {
-            val probe = app.networkProbe.checkCorporateNetwork(
-                vpnHost = settings.vpnHost,
-                snapshot = snapshot,
-                physicalNetwork = physicalNetwork
+        val decision = synchronized(policyEngine) {
+            policyEngine.evaluateTick(
+                network = PolicyNetworkInput(
+                    hasNetwork = snapshot.hasNetwork,
+                    signature = snapshot.signature,
+                    ssid = snapshot.ssid,
+                    hasCaptivePortal = snapshot.hasCaptivePortal,
+                    isValidated = snapshot.isValidated,
+                    transport = snapshot.transport
+                ),
+                nowSeconds = nowSeconds,
+                allowManualStop = settings.allowManualStop,
+                captiveTimeoutSeconds = settings.clampedCaptiveTimeoutSeconds,
+                trustedSsids = settings.trustedSsids,
+                wgHealthy = wgHealthy,
+                corporateProbeResult = cachedCorporateProbe
             )
-            if (probe.publicIp != null) cachedPublicIp = probe.publicIp
-            if (probe.probeReady) cachedCorporateProbe = probe.isCorporate
         }
 
         // Apply tunnel actions (always resolve DDNS endpoint host over physical network
         // so ISP dynamic IP changes recover cleanly even while Lockdown blocks tunnel DNS).
         val hasConfig = settings.wireGuardConfigRaw.isNotBlank()
+        val vpnPrepared = hasConfig && isVpnPrepared()
+        var tunnelActionTaken = false
         if (decision.shouldTunnelBeUp) {
-            if (hasConfig && isVpnPrepared()) {
+            if (vpnPrepared) {
                 if (decision.networkChanged && wgUp) {
                     app.eventLogStore.add(
                         EventCategory.VPN,
@@ -352,21 +476,29 @@ class CaptiveGuardMonitorService : LifecycleService() {
                     app.wireGuardTunnelController.refreshEndpoint(settings.wireGuardConfigRaw, resolvedIp).onFailure { err ->
                         app.eventLogStore.add(EventCategory.VPN, "Endpoint refresh failed: ${err.message}")
                     }
+                    tunnelActionTaken = true
                 } else if (decision.shouldRefreshEndpoint) {
                     val resolvedIp = resolveEndpointIpOverPhysical(settings.wireGuardConfigRaw, physicalNetwork)
                     app.eventLogStore.add(EventCategory.VPN, "Refreshing WireGuard peer endpoint${if (resolvedIp != null) " ($resolvedIp)" else ""}")
                     app.wireGuardTunnelController.refreshEndpoint(settings.wireGuardConfigRaw, resolvedIp)
+                    tunnelActionTaken = true
                 } else if (!wgUp) {
                     val resolvedIp = resolveEndpointIpOverPhysical(settings.wireGuardConfigRaw, physicalNetwork)
                     app.wireGuardTunnelController.bringUp(settings.wireGuardConfigRaw, resolvedIp).onFailure { err ->
                         app.eventLogStore.add(EventCategory.VPN, "WireGuard bringUp failed: ${err.message}")
                     }
+                    tunnelActionTaken = true
                 }
             }
         } else {
             if (wgUp) {
                 app.wireGuardTunnelController.bringDown()
+                tunnelActionTaken = true
             }
+        }
+
+        if (tunnelActionTaken) {
+            tunnelHealth = app.wireGuardTunnelController.getTunnelHealth()
         }
 
         // Synchronize Device Owner Always-On VPN lockdown state (never lock down before WireGuard config exists).
@@ -374,6 +506,8 @@ class CaptiveGuardMonitorService : LifecycleService() {
             hasWireGuardConfig = hasConfig,
             policyWantsKillSwitch = decision.shouldKillSwitchBeActive
         )
+        val killSwitchChanged = lastEffectiveKillSwitch != effectiveKillSwitch
+        lastEffectiveKillSwitch = effectiveKillSwitch
         app.deviceOwnerController.syncAlwaysOnVpn(lockdownEnabled = effectiveKillSwitch)
 
         // Log state transitions
@@ -382,11 +516,25 @@ class CaptiveGuardMonitorService : LifecycleService() {
             app.eventLogStore.add(EventCategory.VPN, "State -> ${decision.state.name}: ${decision.reason}")
         }
 
-        val summary = app.wireGuardTunnelController.getTunnelSummary(settings.wireGuardConfigRaw)
-        val doStatus = app.deviceOwnerController.getStatusSummary()
-        val resolvedAccount = app.googleAccountResolver.resolveAccountEmail()
+        val shouldRefreshMetadata = cachedDeviceOwnerStatus == null ||
+            deviceOwnerStatusDirty ||
+            killSwitchChanged ||
+            trigger == WatchdogTrigger.MANUAL_ACTION ||
+            trigger == WatchdogTrigger.CONFIG_UPDATED ||
+            (nowElapsedMs - lastSlowMetadataRefreshMs) >= SLOW_METADATA_REFRESH_MS
 
-        app.serviceHeartbeatStore.recordHeartbeat()
+        if (shouldRefreshMetadata) {
+            cachedDeviceOwnerStatus = app.deviceOwnerController.getStatusSummary()
+            cachedResolvedAccount = app.googleAccountResolver.resolveAccountEmail()
+            lastSlowMetadataRefreshMs = nowElapsedMs
+            deviceOwnerStatusDirty = false
+        }
+
+        val doStatus = cachedDeviceOwnerStatus ?: app.deviceOwnerController.getStatusSummary()
+        val resolvedAccount = cachedResolvedAccount
+        val summary = app.wireGuardTunnelController.getTunnelSummary(settings.wireGuardConfigRaw, tunnelHealth)
+
+        app.serviceHeartbeatStore.recordHeartbeat(nowEpochMs)
         val latestHeartbeat = app.serviceHeartbeatStore.heartbeat.value
         app.runtimeStatusHolder.update { current ->
             current.copy(
@@ -422,23 +570,52 @@ class CaptiveGuardMonitorService : LifecycleService() {
             )
         }
 
-        updateNotification(buildStatusNotification(formatNotificationText(decision.state, snapshot.ssid, decision.captiveElapsedSeconds, settings.clampedCaptiveTimeoutSeconds)))
+        val nextNotifText = formatNotificationText(
+            decision.state,
+            snapshot.ssid,
+            decision.captiveElapsedSeconds,
+            settings.clampedCaptiveTimeoutSeconds
+        )
+        if (nextNotifText != lastNotificationText) {
+            lastNotificationText = nextNotifText
+            updateNotification(buildStatusNotification(nextNotifText))
+        }
 
-        return if (decision.state == VpnPolicyState.CAPTIVE_GRACE) 2_000L else 3_000L
+        val corporateRecheckFastRetry = decision.needCorporateRecheck &&
+            corporateProbeRetryCount <= MAX_CORPORATE_FAST_RETRIES
+        return WatchdogDeadlineCalculator.computeNextDelayMs(
+            decision = decision,
+            hasWireGuardConfig = vpnPrepared,
+            tunnelActionTaken = tunnelActionTaken,
+            corporateRecheckFastRetry = corporateRecheckFastRetry
+        )
     }
 
     private fun startForegroundPollLoop() {
         foregroundPollJob?.cancel()
         foregroundPollJob = lifecycleScope.launch(Dispatchers.IO) {
-            while (isActive) {
-                if (app.settingsRepository.settings.value.adultAppGuardEnabled) {
-                    val pkg = usagePoller.pollLatestForegroundPackage()
-                    if (!pkg.isNullOrBlank()) {
-                        app.appGuardCoordinator.onForegroundPackageDetected(pkg)
+            combine(
+                app.settingsRepository.settings.map { it.adultAppGuardEnabled }.distinctUntilChanged(),
+                isScreenInteractiveFlow,
+                CaptiveGuardAccessibilityService.isServiceActive
+            ) { guardEnabled, screenInteractive, accessibilityActive ->
+                ForegroundPollPolicy.shouldRunUsageStatsFallback(
+                    adultAppGuardEnabled = guardEnabled,
+                    isScreenInteractive = screenInteractive,
+                    isAccessibilityActive = accessibilityActive
+                )
+            }
+                .distinctUntilChanged()
+                .collectLatest { shouldPoll ->
+                    if (!shouldPoll) return@collectLatest
+                    while (isActive) {
+                        val pkg = usagePoller.pollLatestForegroundPackage()
+                        if (!pkg.isNullOrBlank()) {
+                            app.appGuardCoordinator.onForegroundPackageDetected(pkg)
+                        }
+                        delay(ForegroundPollPolicy.FALLBACK_POLL_INTERVAL_MS)
                     }
                 }
-                delay(2_000L)
-            }
         }
     }
 
@@ -665,6 +842,9 @@ class CaptiveGuardMonitorService : LifecycleService() {
     companion object {
         private const val NOTIFICATION_ID = 1001
         private const val SCAN_INTERVAL_MS = 15L * 60L * 1000L
+        private const val NETWORK_EVENT_DEBOUNCE_MS = 200L
+        private const val SLOW_METADATA_REFRESH_MS = 60_000L
+        private const val MAX_CORPORATE_FAST_RETRIES = 2
 
         @Volatile
         var isRunningInProcess: Boolean = false

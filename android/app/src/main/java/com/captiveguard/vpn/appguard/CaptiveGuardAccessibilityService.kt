@@ -8,6 +8,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -20,6 +23,7 @@ class CaptiveGuardAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         activeInstance = this
+        _isServiceActive.value = true
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -39,6 +43,7 @@ class CaptiveGuardAccessibilityService : AccessibilityService() {
     override fun onUnbind(intent: Intent?): Boolean {
         if (activeInstance === this) {
             activeInstance = null
+            _isServiceActive.value = false
         }
         return super.onUnbind(intent)
     }
@@ -46,6 +51,7 @@ class CaptiveGuardAccessibilityService : AccessibilityService() {
     override fun onDestroy() {
         if (activeInstance === this) {
             activeInstance = null
+            _isServiceActive.value = false
         }
         scope.cancel()
         super.onDestroy()
@@ -54,6 +60,9 @@ class CaptiveGuardAccessibilityService : AccessibilityService() {
     companion object {
         @Volatile
         private var activeInstance: CaptiveGuardAccessibilityService? = null
+
+        private val _isServiceActive = MutableStateFlow(false)
+        val isServiceActive: StateFlow<Boolean> = _isServiceActive.asStateFlow()
 
         fun requestGoHome(): Boolean {
             return runCatching { activeInstance?.performGlobalAction(GLOBAL_ACTION_HOME) == true }

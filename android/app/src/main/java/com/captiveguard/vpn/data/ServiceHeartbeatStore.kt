@@ -18,7 +18,7 @@ data class ServiceHeartbeat(
 )
 
 object ServiceHealthEvaluator {
-    const val DEFAULT_STALE_THRESHOLD_MS = 90_000L
+    const val DEFAULT_STALE_THRESHOLD_MS = 180_000L
 
     fun detectUnexpectedPreviousDeath(previous: ServiceHeartbeat, currentPid: Int): Boolean {
         return previous.lastStartEpochMs > 0L &&
@@ -170,7 +170,7 @@ class ServiceHeartbeatStore(private val context: Context) {
 
     companion object {
         private const val PREFS_NAME = "captiveguard_heartbeat"
-        private const val HEARTBEAT_PERSIST_INTERVAL_MS = 30_000L
+        private const val HEARTBEAT_PERSIST_INTERVAL_MS = 55_000L
 
         private const val KEY_LAST_START_MS = "last_start_epoch_ms"
         private const val KEY_LAST_START_REASON = "last_start_reason"

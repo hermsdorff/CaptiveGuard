@@ -411,4 +411,39 @@ class VpnPolicyEngineTest {
         assertFalse(engine.isTrustedFallbackActive)
         assertTrue(afterTimeout.reason.contains("isValidated=false"))
     }
+
+    @Test
+    fun graceRemainingSecondsPopulatedAcrossAllCaptiveGracePaths() {
+        // 1. Captive portal grace
+        val e1 = VpnPolicyEngine()
+        val portal = wifiNet(id = "g1", ssid = "Cafe", captive = true, validated = true)
+        val portalDecision = e1.evaluateTick(portal, 100L, false, 120, emptySet(), false, null)
+        assertEquals(VpnPolicyState.CAPTIVE_GRACE, portalDecision.state)
+        assertEquals(120L, portalDecision.graceRemainingSeconds)
+        val portalLater = e1.evaluateTick(portal, 145L, false, 120, emptySet(), false, null)
+        assertEquals(75L, portalLater.graceRemainingSeconds)
+
+        // 2. Validated trusted SSID waiting for initial WireGuard connect
+        val e2 = VpnPolicyEngine()
+        val trustedNet = wifiNet(id = "g2", ssid = "CorpWifi", validated = true)
+        val trustedWait = e2.evaluateTick(trustedNet, 10L, false, 300, setOf("CorpWifi"), false, false)
+        assertEquals(VpnPolicyState.CAPTIVE_GRACE, trustedWait.state)
+        assertEquals(VpnPolicyEngine.TRUSTED_CONNECT_TIMEOUT_SECONDS, trustedWait.graceRemainingSeconds)
+
+        // 3. Unvalidated trusted SSID short validation grace
+        val e3 = VpnPolicyEngine()
+        val unvalTrusted = wifiNet(id = "g3", ssid = "CorpWifi", validated = false)
+        val unvalGrace = e3.evaluateTick(unvalTrusted, 20L, false, 300, setOf("CorpWifi"), false, null)
+        assertEquals(VpnPolicyState.CAPTIVE_GRACE, unvalGrace.state)
+        assertEquals(VpnPolicyEngine.VALIDATION_GRACE_SECONDS, unvalGrace.graceRemainingSeconds)
+        val unvalGraceLater = e3.evaluateTick(unvalTrusted, 24L, false, 300, setOf("CorpWifi"), false, null)
+        assertEquals(6L, unvalGraceLater.graceRemainingSeconds)
+
+        // 4. Untrusted network connecting / portal grace
+        val e4 = VpnPolicyEngine()
+        val untrusted = wifiNet(id = "g4", ssid = "Public", validated = true)
+        val untrustedGrace = e4.evaluateTick(untrusted, 50L, false, 180, emptySet(), false, false)
+        assertEquals(VpnPolicyState.CAPTIVE_GRACE, untrustedGrace.state)
+        assertEquals(180L, untrustedGrace.graceRemainingSeconds)
+    }
 }

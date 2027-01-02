@@ -35,7 +35,8 @@ data class VpnPolicyDecision(
     val isTrustedSsid: Boolean = false,
     val needCorporateRecheck: Boolean = false,
     val networkChanged: Boolean = false,
-    val reason: String = ""
+    val reason: String = "",
+    val graceRemainingSeconds: Long? = null
 )
 
 class VpnPolicyEngine {
@@ -223,7 +224,8 @@ class VpnPolicyEngine {
                     isTrustedSsid = isEffectiveTrusted,
                     needCorporateRecheck = needCorporateRecheck,
                     networkChanged = networkChanged,
-                    reason = "Captive portal detected; grace window ${elapsedInt}s/${timeout}s ($validationTag)"
+                    reason = "Captive portal detected; grace window ${elapsedInt}s/${timeout}s ($validationTag)",
+                    graceRemainingSeconds = (timeout - elapsed).coerceAtLeast(1L)
                 )
             } else if (isEffectiveTrusted) {
                 trustedFallbackActive = true
@@ -321,7 +323,8 @@ class VpnPolicyEngine {
                 isTrustedSsid = true,
                 needCorporateRecheck = needCorporateRecheck,
                 networkChanged = networkChanged,
-                reason = "Waiting for WireGuard on trusted SSID (${elapsedInt}s, $validationTag)"
+                reason = "Waiting for WireGuard on trusted SSID (${elapsedInt}s, $validationTag)",
+                graceRemainingSeconds = if (!wgEverUp) (TRUSTED_CONNECT_TIMEOUT_SECONDS - elapsed).coerceAtLeast(1L) else null
             )
         }
 
@@ -337,7 +340,8 @@ class VpnPolicyEngine {
                     isTrustedSsid = false,
                     needCorporateRecheck = false,
                     networkChanged = networkChanged,
-                    reason = "Waiting for network validation on trusted SSID (${network.ssid}) (${elapsedInt}s/${VALIDATION_GRACE_SECONDS}s, $validationTag)"
+                    reason = "Waiting for network validation on trusted SSID (${network.ssid}) (${elapsedInt}s/${VALIDATION_GRACE_SECONDS}s, $validationTag)",
+                    graceRemainingSeconds = (VALIDATION_GRACE_SECONDS - elapsed).coerceAtLeast(1L)
                 )
             }
             wgFailCount += 1
@@ -393,7 +397,8 @@ class VpnPolicyEngine {
                 isTrustedSsid = false,
                 needCorporateRecheck = needCorporateRecheck,
                 networkChanged = networkChanged,
-                reason = "Connecting WireGuard / portal grace (${elapsedInt}s/${timeout}s, $validationTag)"
+                reason = "Connecting WireGuard / portal grace (${elapsedInt}s/${timeout}s, $validationTag)",
+                graceRemainingSeconds = (timeout - elapsed).coerceAtLeast(1L)
             )
         }
     }

@@ -4,9 +4,12 @@ import com.captiveguard.vpn.data.NetworkSnapshot
 import com.captiveguard.vpn.data.TransportType
 import com.captiveguard.vpn.vpn.PhysicalNetworkCandidate
 import com.captiveguard.vpn.vpn.PhysicalNetworkSelector
+import com.captiveguard.vpn.vpn.hasMaterialNetworkChange
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NetworkProbeSelectorTest {
@@ -76,5 +79,24 @@ class NetworkProbeSelectorTest {
     @Test
     fun emptyCandidateListReturnsNull() {
         assertNull(PhysicalNetworkSelector.selectBest<String>(emptyList()))
+    }
+
+    @Test
+    fun hasMaterialNetworkChangeIgnoresIdenticalSnapshotsAndDetectsChanges() {
+        val base = NetworkSnapshot(
+            networkId = "100",
+            ssid = "CorpWifi",
+            transport = TransportType.WIFI,
+            localIpv4 = "192.168.1.10",
+            defaultGatewayIpv4 = "192.168.1.1",
+            dnsServers = listOf("192.168.1.1"),
+            hasCaptivePortal = false,
+            isValidated = true
+        )
+        assertFalse(hasMaterialNetworkChange(base, base.copy()))
+        assertTrue(hasMaterialNetworkChange(base, base.copy(isValidated = false)))
+        assertTrue(hasMaterialNetworkChange(base, base.copy(ssid = "GuestWifi")))
+        assertTrue(hasMaterialNetworkChange(base, base.copy(hasCaptivePortal = true)))
+        assertTrue(hasMaterialNetworkChange(base, base.copy(localIpv4 = "192.168.1.11")))
     }
 }

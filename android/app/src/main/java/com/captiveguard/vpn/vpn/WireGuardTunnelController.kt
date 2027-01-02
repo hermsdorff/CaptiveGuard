@@ -7,6 +7,13 @@ import com.wireguard.config.Config
 import java.io.BufferedReader
 import java.io.StringReader
 
+data class TunnelHealth(
+    val isUp: Boolean = false,
+    val lastHandshakeEpochMs: Long = 0L,
+    val rxBytes: Long = 0L,
+    val txBytes: Long = 0L
+)
+
 data class TunnelSummary(
     val isUp: Boolean = false,
     val address: String = "",
@@ -34,6 +41,10 @@ class WireGuardTunnelController(context: Context) {
     }
 
     private var lastConfigRaw: String = ""
+    private val metadataLock = Any()
+    private var cachedMetadataSanitizedConfig: String = ""
+    private var cachedAddress: String = ""
+    private var cachedDns: String = ""
 
     fun validateConfig(configRaw: String): Result<Config> {
         val sanitized = sanitizeConfig(configRaw)
@@ -93,41 +104,67 @@ class WireGuardTunnelController(context: Context) {
         }
     }
 
-    fun getTunnelSummary(configRaw: String): TunnelSummary {
+    fun getTunnelHealth(): TunnelHealth {
         val up = isTunnelUp()
-        var address = ""
-        var dns = ""
-        val sanitized = sanitizeConfig(configRaw)
-        if (sanitized.isNotBlank()) {
-            runCatching {
-                val cfg = Config.parse(BufferedReader(StringReader(sanitized)))
-                address = cfg.`interface`.addresses.joinToString(", ") { it.toString() }
-                dns = cfg.`interface`.dnsServers.joinToString(", ") { it.hostAddress ?: "" }
-            }
+        if (!up) {
+            return TunnelHealth(isUp = false)
         }
         var latestHandshake = 0L
         var rx = 0L
         var tx = 0L
-        if (up) {
-            runCatching {
-                val stats = backend.getStatistics(tunnel)
-                for (peerKey in stats.peers()) {
-                    val peer = stats.peer(peerKey) ?: continue
-                    if (peer.latestHandshakeEpochMillis > latestHandshake) {
-                        latestHandshake = peer.latestHandshakeEpochMillis
-                    }
-                    rx += peer.rxBytes
-                    tx += peer.txBytes
+        runCatching {
+            val stats = backend.getStatistics(tunnel)
+            for (peerKey in stats.peers()) {
+                val peer = stats.peer(peerKey) ?: continue
+                if (peer.latestHandshakeEpochMillis > latestHandshake) {
+                    latestHandshake = peer.latestHandshakeEpochMillis
                 }
+                rx += peer.rxBytes
+                tx += peer.txBytes
             }
         }
-        return TunnelSummary(
-            isUp = up,
-            address = address,
-            dns = dns,
+        return TunnelHealth(
+            isUp = true,
             lastHandshakeEpochMs = latestHandshake,
             rxBytes = rx,
             txBytes = tx
+        )
+    }
+
+    private fun getCachedConfigMetadata(configRaw: String): Pair<String, String> {
+        val sanitized = sanitizeConfig(configRaw)
+        synchronized(metadataLock) {
+            if (sanitized == cachedMetadataSanitizedConfig) {
+                return cachedAddress to cachedDns
+            }
+            var address = ""
+            var dns = ""
+            if (sanitized.isNotBlank()) {
+                runCatching {
+                    val cfg = Config.parse(BufferedReader(StringReader(sanitized)))
+                    address = cfg.`interface`.addresses.joinToString(", ") { it.toString() }
+                    dns = cfg.`interface`.dnsServers.joinToString(", ") { it.hostAddress ?: "" }
+                }
+            }
+            cachedMetadataSanitizedConfig = sanitized
+            cachedAddress = address
+            cachedDns = dns
+            return address to dns
+        }
+    }
+
+    fun getTunnelSummary(
+        configRaw: String,
+        health: TunnelHealth = getTunnelHealth()
+    ): TunnelSummary {
+        val (address, dns) = getCachedConfigMetadata(configRaw)
+        return TunnelSummary(
+            isUp = health.isUp,
+            address = address,
+            dns = dns,
+            lastHandshakeEpochMs = health.lastHandshakeEpochMs,
+            rxBytes = health.rxBytes,
+            txBytes = health.txBytes
         )
     }
 
