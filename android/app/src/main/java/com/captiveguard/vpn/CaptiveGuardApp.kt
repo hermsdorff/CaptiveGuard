@@ -106,7 +106,9 @@ class CaptiveGuardApp : Application() {
             }
         )
 
-        AppGuardWorkScheduler.ensurePeriodicScheduled(this)
+        if (BuildConfig.IS_DEVICE_OWNER_FLAVOR) {
+            AppGuardWorkScheduler.ensurePeriodicScheduled(this)
+        }
 
         // Hook Android Always-On VPN callback so OS restarts trigger our watchdog service.
         GoBackend.setAlwaysOnCallback {
@@ -115,7 +117,7 @@ class CaptiveGuardApp : Application() {
         }
 
         // Apply baseline Device Owner restrictions right away if already provisioned.
-        if (deviceOwnerController.isDeviceOwner()) {
+        if (BuildConfig.IS_DEVICE_OWNER_FLAVOR && deviceOwnerController.isDeviceOwner()) {
             runCatching {
                 deviceOwnerController.applyBaselinePolicies(
                     settingsRepository.settings.value,

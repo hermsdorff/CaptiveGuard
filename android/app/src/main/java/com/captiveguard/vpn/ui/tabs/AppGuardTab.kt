@@ -55,7 +55,9 @@ import androidx.compose.ui.unit.dp
 import com.captiveguard.vpn.R
 import com.captiveguard.vpn.data.CachedAppRating
 import com.captiveguard.vpn.data.CaptiveGuardSettings
+import com.captiveguard.vpn.data.PermissionProfilePolicy
 import com.captiveguard.vpn.data.RatingStatus
+import com.captiveguard.vpn.data.SensitivePermission
 import com.captiveguard.vpn.data.ServiceHealthEvaluator
 import com.captiveguard.vpn.data.ServiceHeartbeat
 import com.captiveguard.vpn.ui.components.BooleanStatusRow
@@ -261,26 +263,42 @@ fun AppGuardTab(
             title = stringResource(R.string.section_permissions),
             icon = Icons.Default.VerifiedUser
         ) {
-            PermissionRow(stringResource(R.string.perm_device_owner), permissions.isDeviceOwner, null)
-            HorizontalDivider(color = ext.dividerSoft)
-            PermissionRow(stringResource(R.string.perm_accessibility), permissions.hasAccessibility, onOpenAccessibilitySettings)
-            Text(
-                text = stringResource(R.string.hint_accessibility_banking_warning),
-                style = MaterialTheme.typography.bodySmall,
-                color = if (permissions.hasAccessibility) ext.warning else ext.mutedText
+            val showLocation = PermissionProfilePolicy.isPermissionRelevantForFeature(
+                SensitivePermission.LOCATION_FOR_SSID,
+                isDeviceOwnerFlavor = true,
+                hasTrustedSsids = settings.trustedSsids.isNotEmpty(),
+                adultAppGuardEnabled = settings.adultAppGuardEnabled
             )
-            HorizontalDivider(color = ext.dividerSoft)
-            PermissionRow(stringResource(R.string.perm_usage_stats), permissions.hasUsageStats, onOpenUsageAccessSettings)
-            HorizontalDivider(color = ext.dividerSoft)
-            PermissionRow(stringResource(R.string.perm_location), permissions.hasLocation, onRequestLocationPermission)
+            val showAppGuardPerms = PermissionProfilePolicy.isPermissionRelevantForFeature(
+                SensitivePermission.USAGE_STATS,
+                isDeviceOwnerFlavor = true,
+                hasTrustedSsids = settings.trustedSsids.isNotEmpty(),
+                adultAppGuardEnabled = settings.adultAppGuardEnabled
+            )
+            PermissionRow(stringResource(R.string.perm_device_owner), permissions.isDeviceOwner, null)
+            if (showAppGuardPerms) {
+                HorizontalDivider(color = ext.dividerSoft)
+                PermissionRow(stringResource(R.string.perm_accessibility), permissions.hasAccessibility, onOpenAccessibilitySettings)
+                Text(
+                    text = stringResource(R.string.hint_accessibility_banking_warning),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (permissions.hasAccessibility) ext.warning else ext.mutedText
+                )
+                HorizontalDivider(color = ext.dividerSoft)
+                PermissionRow(stringResource(R.string.perm_usage_stats), permissions.hasUsageStats, onOpenUsageAccessSettings)
+                HorizontalDivider(color = ext.dividerSoft)
+                PermissionRow(
+                    stringResource(R.string.perm_battery_optimization),
+                    permissions.isIgnoringBatteryOptimizations,
+                    onRequestBatteryOptimizationExemption
+                )
+            }
+            if (showLocation) {
+                HorizontalDivider(color = ext.dividerSoft)
+                PermissionRow(stringResource(R.string.perm_location), permissions.hasLocation, onRequestLocationPermission)
+            }
             HorizontalDivider(color = ext.dividerSoft)
             PermissionRow(stringResource(R.string.perm_notifications), permissions.hasNotifications, onRequestNotificationPermission)
-            HorizontalDivider(color = ext.dividerSoft)
-            PermissionRow(
-                stringResource(R.string.perm_battery_optimization),
-                permissions.isIgnoringBatteryOptimizations,
-                onRequestBatteryOptimizationExemption
-            )
         }
 
         SectionCard(

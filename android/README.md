@@ -49,36 +49,66 @@ To prevent users from tampering with settings or extracting WireGuard private ke
 3. The app resolves the device's Google account via `AccountManager` (or one-time **Identify Google Account** picker), syncs periodically (over LAN during initial provisioning and over the active WireGuard `wg0` tunnel when remote, keeping port `8443` closed on WAN), and **automatically switches the UI to 100% read-only mode** (hiding raw private keys, switches, import, Save, and PIN controls).
 4. Optional `disallow_modify_accounts: true` in the profile JSON locks Google account changes after the first successful sync (`DISALLOW_MODIFY_ACCOUNTS`).
 
+## Distribution Flavors & Permissions Matrix
+
+The Android app defines two product flavors (`flavorDimensions += "mode"`, both using `applicationId = "com.captiveguard.vpn"`):
+
+- **`standard`** — minimal WireGuard VPN client suitable for non-Device-Owner distribution (no DPC, Accessibility, `QUERY_ALL_PACKAGES`, `PACKAGE_USAGE_STATS`, `REQUEST_DELETE_PACKAGES`, `KILL_BACKGROUND_PROCESSES`, `GET_ACCOUNTS`, or `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`).
+- **`deviceOwner`** — full Android Enterprise Fully Managed Device DPC + 18+ App Guard client (installed via QR Code or ADB on a factory-reset device).
+
+Sensitive permissions are never requested automatically on app launch; the UI shows a contextual rationale dialog before requesting each permission or opening System Settings, and only when the corresponding feature is enabled.
+
+| Permission / Component | `standard` | `deviceOwner` | Purpose / When Requested |
+|---|---|---|---|
+| `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE` | Yes | Yes | Core VPN tunnel, connectivity monitoring, corporate network probe. |
+| `FOREGROUND_SERVICE` + `SPECIAL_USE` / `SYSTEM_EXEMPTED` | Yes | Yes | Persistent VPN watchdog and WireGuard `GoBackend$VpnService` (required on Android 14+). |
+| `RECEIVE_BOOT_COMPLETED` | Yes | Yes | Restart VPN watchdog on boot or app upgrade. |
+| `POST_NOTIFICATIONS` | Yes (optional) | Yes (auto-granted) | Ongoing VPN status notification & alerts; requested on demand in `standard`. |
+| `ACCESS_FINE_LOCATION` + `ACCESS_COARSE_LOCATION` | Yes (on demand) | Yes (auto-granted) | Foreground-only Wi-Fi SSID reading for Trusted SSID fallback; prompted only when Trusted SSIDs are configured. No GPS coordinates stored. |
+| `ACCESS_BACKGROUND_LOCATION` | **No** | **No** | Removed and explicitly denied in Device Owner (foreground location suffices for SSID reading). |
+| `GET_ACCOUNTS` | **No** | Yes (auto-granted) | Resolves device Google account for OpenWrt per-account profile sync. |
+| `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | **No** | Yes (on demand) | Helps prevent OEM background sleep of the persistent App Guard monitor. |
+| `QUERY_ALL_PACKAGES` | **No** | Yes | Scans installed apps for Play Store 18+ ratings. |
+| `PACKAGE_USAGE_STATS` | **No** | Yes (on demand) | Screen-on fallback for foreground 18+ app detection when Accessibility is disabled. |
+| `REQUEST_DELETE_PACKAGES` / `KILL_BACKGROUND_PROCESSES` | **No** | Yes | App Guard removal/termination flow when 18+ apps are detected. |
+| `BIND_DEVICE_ADMIN` (`GET_PROVISIONING_MODE`, `ADMIN_POLICY_COMPLIANCE`) | **No** | Yes | Fully Managed Device QR/ADB provisioning and policy enforcement. |
+| `BIND_ACCESSIBILITY_SERVICE` | **No** | Yes (optional, off by default) | Instant foreground 18+ app detection; disabled by default with banking-compatibility warning. |
+| `PackageChangedReceiver` / `UninstallResultReceiver` | **No** | Yes | Background package install interception and silent uninstall callback. |
+
 ## Build & Test
 
 Requires Android SDK Platform 35, Build Tools 36.0.0, and JDK 17+.
 
 ```bash
 cd android
-./gradlew testDebugUnitTest assembleDebug
+./gradlew testStandardDebugUnitTest testDeviceOwnerDebugUnitTest assembleStandardDebug assembleDeviceOwnerDebug
 ```
 
-Debug APK output: `android/app/build/outputs/apk/debug/app-debug.apk`.
+Debug APK outputs:
+- `android/app/build/outputs/apk/standard/debug/app-standard-debug.apk`
+- `android/app/build/outputs/apk/deviceOwner/debug/app-deviceOwner-debug.apk`
 
-To build a signed release APK (`DEBUG = false`), configure the release signing keys (and optional APK Signature Scheme v3.1 key-rotation lineage) in gitignored `android/local.properties` (see [local.properties.example](local.properties.example)) and run:
+To build signed release APKs (`DEBUG = false`), configure the release signing keys (and optional APK Signature Scheme v3.1 key-rotation lineage) in gitignored `android/local.properties` (see [local.properties.example](local.properties.example)) and run:
 
 ```bash
 cd android
-./gradlew testReleaseUnitTest assembleRelease
+./gradlew testStandardReleaseUnitTest testDeviceOwnerReleaseUnitTest assembleStandardRelease assembleDeviceOwnerRelease
 ```
 
-Release APK output: `android/app/build/outputs/apk/release/app-release.apk`.
+Release APK outputs:
+- `android/app/build/outputs/apk/standard/release/app-standard-release.apk`
+- `android/app/build/outputs/apk/deviceOwner/release/app-deviceOwner-release.apk`
 
 ## Provisioning as Device Owner (QR Code — Recommended)
 
 CaptiveGuard implements the official Android Enterprise Fully Managed Device provisioning flow (`android.app.action.GET_PROVISIONING_MODE` returning `PROVISIONING_MODE_FULLY_MANAGED_DEVICE` and `android.app.action.ADMIN_POLICY_COMPLIANCE`), without declaring `MANAGE_DEVICE_ADMINS` and without requiring Developer Options or USB Debugging.
 
-1. Build the signed release APK (`./gradlew testReleaseUnitTest assembleRelease`) and host `android/app/build/outputs/apk/release/app-release.apk` at a direct **HTTPS** URL accessible during initial device setup.
+1. Build the signed `deviceOwner` release APK (`./gradlew testReleaseUnitTest assembleDeviceOwnerRelease`) and host `android/app/build/outputs/apk/deviceOwner/release/app-deviceOwner-release.apk` at a direct **HTTPS** URL accessible during initial device setup.
 2. Generate the provisioning payload and QR images (package checksum by default, or `--checksum-type signature` for certificate checksum):
 
    ```bash
    python3 android/scripts/generate_provisioning_qr.py \
-     --apk android/app/build/outputs/apk/release/app-release.apk \
+     --apk android/app/build/outputs/apk/deviceOwner/release/app-deviceOwner-release.apk \
      --url https://example.com/captiveguard/app-release.apk
    ```
 
@@ -109,13 +139,13 @@ Open the URL configured in `PROVISIONING_BASE_URL` (proxied to `captiveguard-pro
 On a freshly factory-reset device (before adding any Google accounts):
 
 ```bash
-adb install android/app/build/outputs/apk/debug/app-debug.apk
+adb install android/app/build/outputs/apk/deviceOwner/debug/app-deviceOwner-debug.apk
 adb shell dpm set-device-owner com.captiveguard.vpn/.admin.CaptiveGuardDeviceAdminReceiver
 ```
 
 ## Local Validation Checklist
 
-1. **Build & unit tests:** run `cd android && ./gradlew testDebugUnitTest assembleDebug` and verify `BUILD SUCCESSFUL` and `app/build/outputs/apk/debug/app-debug.apk` exists.
+1. **Build & unit tests:** run `cd android && ./gradlew testStandardDebugUnitTest testDeviceOwnerDebugUnitTest assembleStandardDebug assembleDeviceOwnerDebug` and verify `BUILD SUCCESSFUL` and both debug APKs exist.
 2. **ADB install & Device Owner activation:** install on a factory-reset device (no accounts) and run `adb shell dpm set-device-owner com.captiveguard.vpn/.admin.CaptiveGuardDeviceAdminReceiver`.
 3. **Verify policies & Always-On Lockdown:** run `adb shell dumpsys device_policy` and confirm:
    - `DISALLOW_CONFIG_VPN` and `DISALLOW_CONFIG_PRIVATE_DNS` are active

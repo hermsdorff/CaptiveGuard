@@ -112,6 +112,20 @@
     <string name="hint_pairing_note">Builds release não embutem o token da API. Cole o payload de pareamento ou preencha abaixo; o token é cifrado no Android Keystore.</string>
     <string name="hint_pairing_locked">Pareamento bloqueado por política ou restrições MDM.</string>
     <string name="hint_pairing_saved">Pareamento salvo com segurança e sincronização iniciada</string>
+    <string name="btn_continue">Continuar</string>
+    <string name="hint_location_needed_for_ssid">A permissão de Localização (durante o uso) é necessária para ler o SSID do Wi-Fi no fallback de redes confiáveis.</string>
+    <string name="btn_enable_location_for_ssid">Permitir Localização para SSID</string>
+    <string name="hint_standard_flavor_info">Versão VPN padrão: permissões de Device Owner, Acessibilidade e Proteção 18+ não estão presentes neste APK.</string>
+    <string name="rationale_location_title">Permitir Localização para SSID Wi-Fi?</string>
+    <string name="rationale_location_body">O CaptiveGuard não coleta coordenadas GPS. O Android exige permissão de Localização durante o uso apenas para ler o nome da rede Wi-Fi conectada (SSID) nas regras de SSID confiável.</string>
+    <string name="rationale_notifications_title">Permitir Notificações?</string>
+    <string name="rationale_notifications_body">As notificações exibem o status persistente da VPN e alertas de portal cativo ou mudanças de rede.</string>
+    <string name="rationale_usage_stats_title">Ativar Acesso de Uso?</string>
+    <string name="rationale_usage_stats_body">Usado apenas como fallback (quando a Acessibilidade está desativada) para detectar apps 18+ abertos com a tela ligada.</string>
+    <string name="rationale_accessibility_title">Ativar Serviço de Acessibilidade?</string>
+    <string name="rationale_accessibility_body">Permite detecção instantânea de apps 18+ abertos. Atenção: alguns aplicativos bancários podem bloquear o acesso com a Acessibilidade ativa — mantenha desativado se não for necessário.</string>
+    <string name="rationale_battery_title">Ignorar Otimização de Bateria?</string>
+    <string name="rationale_battery_body">Evita que políticas de economia de bateria do fabricante encerrem o watchdog da VPN e o monitoramento em segundo plano.</string>
     <string name="section_provisioning">Provisionamento de Device Owner</string>
     <string name="section_event_log">Log de Eventos</string>
 

@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 DEFAULT_COMPONENT = "com.captiveguard.vpn/com.captiveguard.vpn.admin.CaptiveGuardDeviceAdminReceiver"
-DEFAULT_APK_PATH = Path("android/app/build/outputs/apk/release/app-release.apk")
+DEFAULT_APK_PATH = Path("android/app/build/outputs/apk/deviceOwner/release/app-deviceOwner-release.apk")
 DEFAULT_OUT_DIR = Path("android/build/provisioning")
 
 FORBIDDEN_EXACT_KEYS = frozenset({

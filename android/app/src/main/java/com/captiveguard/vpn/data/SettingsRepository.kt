@@ -250,7 +250,10 @@ class SettingsRepository(
                 CaptiveGuardSettings.MAX_CAPTIVE_TIMEOUT_SECONDS
             ),
             trustedSsidsRaw = prefs.getString(KEY_TRUSTED_SSIDS, "") ?: "",
-            adultAppGuardEnabled = prefs.getBoolean(KEY_ADULT_GUARD_ENABLED, true),
+            adultAppGuardEnabled = prefs.getBoolean(
+                KEY_ADULT_GUARD_ENABLED,
+                PermissionProfilePolicy.defaultAdultAppGuardEnabled(BuildConfig.IS_DEVICE_OWNER_FLAVOR)
+            ),
             playStoreCountry = prefs.getString(KEY_PLAY_COUNTRY, "BR") ?: "BR",
             playStoreLanguage = prefs.getString(KEY_PLAY_LANG, "pt_BR") ?: "pt_BR",
             blockMature17Plus = prefs.getBoolean(KEY_BLOCK_MATURE_17, false),

@@ -112,6 +112,20 @@
     <string name="hint_pairing_note">Release builds do not embed the API token. Paste a pairing payload or fill the fields below; the token is sealed with Android Keystore.</string>
     <string name="hint_pairing_locked">Pairing is locked by policy or managed MDM restrictions.</string>
     <string name="hint_pairing_saved">Pairing saved securely and sync triggered</string>
+    <string name="btn_continue">Continue</string>
+    <string name="hint_location_needed_for_ssid">Location permission (while using) is required to read Wi-Fi SSIDs for Trusted SSID fallback.</string>
+    <string name="btn_enable_location_for_ssid">Allow Location for SSID</string>
+    <string name="hint_standard_flavor_info">Standard VPN build: Device Owner management, Accessibility, and 18+ App Guard permissions are omitted from this APK.</string>
+    <string name="rationale_location_title">Allow Location for Wi-Fi SSID?</string>
+    <string name="rationale_location_body">CaptiveGuard does not collect GPS coordinates. Android requires foreground Location permission solely to read the connected Wi-Fi network name (SSID) for Trusted SSID fallback rules.</string>
+    <string name="rationale_notifications_title">Allow Notifications?</string>
+    <string name="rationale_notifications_body">Notifications show persistent VPN protection status and alerts about captive portals or connection changes.</string>
+    <string name="rationale_usage_stats_title">Enable Usage Access?</string>
+    <string name="rationale_usage_stats_body">Used only as a fallback when Accessibility is disabled to detect when a blocked 18+ app is opened while the screen is on.</string>
+    <string name="rationale_accessibility_title">Enable Accessibility Service?</string>
+    <string name="rationale_accessibility_body">Enables instant detection of opened 18+ apps. Note: some banking apps may flag active Accessibility services — keep this off unless strictly required.</string>
+    <string name="rationale_battery_title">Ignore Battery Optimizations?</string>
+    <string name="rationale_battery_body">Prevents OEM sleep policies from stopping the background VPN watchdog and App Guard monitor service.</string>
     <string name="section_provisioning">Device Owner Provisioning</string>
     <string name="section_event_log">Event Log</string>
 

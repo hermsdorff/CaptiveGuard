@@ -63,16 +63,19 @@ import kotlin.math.roundToInt
 
 @Composable
 fun ConfigTab(
+    isDeviceOwnerFlavor: Boolean,
     settings: CaptiveGuardSettings,
     currentSsid: String,
     isPolicyReadOnly: Boolean,
     isAdminUnlocked: Boolean,
     hasAdminPin: Boolean,
     hasManagedRestrictions: Boolean,
+    hasLocationPermission: Boolean,
     validateConfig: (String) -> Result<Unit>,
     onRequestUnlock: () -> Unit,
     onLock: () -> Unit,
-    onSaveSettings: (CaptiveGuardSettings) -> Unit
+    onSaveSettings: (CaptiveGuardSettings) -> Unit,
+    onRequestLocationPermission: () -> Unit
 ) {
     if (isPolicyReadOnly) {
         ReadOnlyConfigSummary(settings = settings, hasManagedRestrictions = hasManagedRestrictions)
@@ -272,21 +275,23 @@ fun ConfigTab(
                         onCheckedChange = { allowManualStop = it; savedFeedback = null }
                     )
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = stringResource(R.string.hint_disallow_safe_boot),
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Switch(
-                        checked = disallowSafeBoot,
-                        enabled = editable,
-                        onCheckedChange = { disallowSafeBoot = it; savedFeedback = null }
-                    )
+                if (isDeviceOwnerFlavor) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.hint_disallow_safe_boot),
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = disallowSafeBoot,
+                            enabled = editable,
+                            onCheckedChange = { disallowSafeBoot = it; savedFeedback = null }
+                        )
+                    }
                 }
                 Column {
                     Text(
@@ -337,6 +342,18 @@ fun ConfigTab(
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (!hasLocationPermission && trustedSsids.isNotBlank()) {
+                    Text(
+                        text = stringResource(R.string.hint_location_needed_for_ssid),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ext.warning
+                    )
+                    SingleLineOutlinedButton(
+                        text = stringResource(R.string.btn_enable_location_for_ssid),
+                        onClick = onRequestLocationPermission,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
 
             Spacer(Modifier.height(4.dp))

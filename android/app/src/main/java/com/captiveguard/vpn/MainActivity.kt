@@ -121,6 +121,7 @@ class MainActivity : ComponentActivity() {
                 )
 
                 CaptiveGuardScreen(
+                    isDeviceOwnerFlavor = BuildConfig.IS_DEVICE_OWNER_FLAVOR,
                     settings = settings,
                     status = status,
                     ratings = ratings,

@@ -65,7 +65,10 @@ import com.captiveguard.vpn.ui.theme.CaptiveGuardThemeTokens
 
 @Composable
 fun DeviceOwnerTab(
+    isDeviceOwnerFlavor: Boolean,
     deviceOwnerStatus: DeviceOwnerStatus,
+    permissions: GuardPermissionsState,
+    hasTrustedSsids: Boolean,
     adbCommand: String,
     isPolicyReadOnly: Boolean,
     canSelfDeprovision: Boolean,
@@ -77,6 +80,8 @@ fun DeviceOwnerTab(
     onReapplyPolicies: () -> Unit,
     onSelfDeprovision: () -> Unit,
     onSaveCloudPairing: (CloudEndpointConfig) -> Result<Unit>,
+    onRequestLocationPermission: () -> Unit,
+    onRequestNotificationPermission: () -> Unit,
     onSetAdminPin: (String) -> Unit,
     onRemoveAdminPin: () -> Unit,
     onRequestUnlock: () -> Unit,
@@ -115,68 +120,101 @@ fun DeviceOwnerTab(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Device Owner Protections Card
-        SectionCard(
-            title = stringResource(R.string.section_device_owner),
-            icon = Icons.Default.AdminPanelSettings,
-            trailing = {
-                StatusPill(
-                    text = if (deviceOwnerStatus.isDeviceOwner) {
-                        stringResource(R.string.status_active)
-                    } else {
-                        stringResource(R.string.status_inactive)
-                    },
-                    backgroundColor = if (deviceOwnerStatus.isDeviceOwner) ext.successContainer else ext.neutralContainer,
-                    textColor = if (deviceOwnerStatus.isDeviceOwner) ext.success else ext.onNeutralContainer
-                )
-            }
-        ) {
-            BooleanStatusRow(stringResource(R.string.do_always_on), deviceOwnerStatus.alwaysOnConfigured)
-            HorizontalDivider(color = ext.dividerSoft)
-            BooleanStatusRow(stringResource(R.string.do_lockdown), deviceOwnerStatus.lockdownEnabled)
-            HorizontalDivider(color = ext.dividerSoft)
-            BooleanStatusRow(stringResource(R.string.do_disallow_config_vpn), deviceOwnerStatus.disallowConfigVpn)
-            HorizontalDivider(color = ext.dividerSoft)
-            BooleanStatusRow(stringResource(R.string.do_disallow_private_dns), deviceOwnerStatus.disallowConfigPrivateDns)
-            HorizontalDivider(color = ext.dividerSoft)
-            BooleanStatusRow(stringResource(R.string.do_private_dns_off), deviceOwnerStatus.privateDnsOff)
-            HorizontalDivider(color = ext.dividerSoft)
-            BooleanStatusRow(stringResource(R.string.do_uninstall_blocked), deviceOwnerStatus.uninstallBlocked)
-            HorizontalDivider(color = ext.dividerSoft)
-            BooleanStatusRow(stringResource(R.string.do_user_control_disabled), deviceOwnerStatus.userControlDisabled)
-            HorizontalDivider(color = ext.dividerSoft)
-            BooleanStatusRow(stringResource(R.string.do_disallow_config_location), deviceOwnerStatus.disallowConfigLocation)
-            HorizontalDivider(color = ext.dividerSoft)
-            BooleanStatusRow(stringResource(R.string.do_safe_boot), deviceOwnerStatus.disallowSafeBoot)
-            HorizontalDivider(color = ext.dividerSoft)
-            BooleanStatusRow(stringResource(R.string.do_disallow_modify_accounts), deviceOwnerStatus.disallowModifyAccounts)
-            if (deviceOwnerStatus.isDeviceOwner) {
+        if (isDeviceOwnerFlavor) {
+            // Device Owner Protections Card
+            SectionCard(
+                title = stringResource(R.string.section_device_owner),
+                icon = Icons.Default.AdminPanelSettings,
+                trailing = {
+                    StatusPill(
+                        text = if (deviceOwnerStatus.isDeviceOwner) {
+                            stringResource(R.string.status_active)
+                        } else {
+                            stringResource(R.string.status_inactive)
+                        },
+                        backgroundColor = if (deviceOwnerStatus.isDeviceOwner) ext.successContainer else ext.neutralContainer,
+                        textColor = if (deviceOwnerStatus.isDeviceOwner) ext.success else ext.onNeutralContainer
+                    )
+                }
+            ) {
+                BooleanStatusRow(stringResource(R.string.do_always_on), deviceOwnerStatus.alwaysOnConfigured)
+                HorizontalDivider(color = ext.dividerSoft)
+                BooleanStatusRow(stringResource(R.string.do_lockdown), deviceOwnerStatus.lockdownEnabled)
+                HorizontalDivider(color = ext.dividerSoft)
+                BooleanStatusRow(stringResource(R.string.do_disallow_config_vpn), deviceOwnerStatus.disallowConfigVpn)
+                HorizontalDivider(color = ext.dividerSoft)
+                BooleanStatusRow(stringResource(R.string.do_disallow_private_dns), deviceOwnerStatus.disallowConfigPrivateDns)
+                HorizontalDivider(color = ext.dividerSoft)
+                BooleanStatusRow(stringResource(R.string.do_private_dns_off), deviceOwnerStatus.privateDnsOff)
+                HorizontalDivider(color = ext.dividerSoft)
+                BooleanStatusRow(stringResource(R.string.do_uninstall_blocked), deviceOwnerStatus.uninstallBlocked)
+                HorizontalDivider(color = ext.dividerSoft)
+                BooleanStatusRow(stringResource(R.string.do_user_control_disabled), deviceOwnerStatus.userControlDisabled)
+                HorizontalDivider(color = ext.dividerSoft)
+                BooleanStatusRow(stringResource(R.string.do_disallow_config_location), deviceOwnerStatus.disallowConfigLocation)
+                HorizontalDivider(color = ext.dividerSoft)
+                BooleanStatusRow(stringResource(R.string.do_safe_boot), deviceOwnerStatus.disallowSafeBoot)
+                HorizontalDivider(color = ext.dividerSoft)
+                BooleanStatusRow(stringResource(R.string.do_disallow_modify_accounts), deviceOwnerStatus.disallowModifyAccounts)
+                if (deviceOwnerStatus.isDeviceOwner) {
+                    Spacer(Modifier.size(4.dp))
+                    SingleLineButton(
+                        text = stringResource(R.string.btn_reapply_policies),
+                        icon = Icons.Default.Refresh,
+                        onClick = onReapplyPolicies,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
                 Spacer(Modifier.size(4.dp))
                 SingleLineButton(
-                    text = stringResource(R.string.btn_reapply_policies),
-                    icon = Icons.Default.Refresh,
-                    onClick = onReapplyPolicies,
+                    text = stringResource(R.string.btn_self_deprovision),
+                    icon = Icons.Default.Delete,
+                    enabled = deviceOwnerStatus.isDeviceOwner && canSelfDeprovision,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ext.danger,
+                        contentColor = Color.White
+                    ),
+                    onClick = { showDeprovisionDialog = true },
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (!canSelfDeprovision) {
+                    Text(
+                        text = stringResource(R.string.hint_self_deprovision_disabled),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ext.mutedText
+                    )
+                }
             }
-            Spacer(Modifier.size(4.dp))
-            SingleLineButton(
-                text = stringResource(R.string.btn_self_deprovision),
-                icon = Icons.Default.Delete,
-                enabled = deviceOwnerStatus.isDeviceOwner && canSelfDeprovision,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = ext.danger,
-                    contentColor = Color.White
-                ),
-                onClick = { showDeprovisionDialog = true },
-                modifier = Modifier.fillMaxWidth()
-            )
-            if (!canSelfDeprovision) {
+        } else {
+            SectionCard(
+                title = stringResource(R.string.section_permissions),
+                icon = Icons.Default.AdminPanelSettings
+            ) {
                 Text(
-                    text = stringResource(R.string.hint_self_deprovision_disabled),
+                    text = stringResource(R.string.hint_standard_flavor_info),
                     style = MaterialTheme.typography.bodySmall,
                     color = ext.mutedText
                 )
+                HorizontalDivider(color = ext.dividerSoft)
+                BooleanStatusRow(stringResource(R.string.perm_notifications), permissions.hasNotifications)
+                if (!permissions.hasNotifications) {
+                    SingleLineOutlinedButton(
+                        text = stringResource(R.string.btn_open_settings),
+                        onClick = onRequestNotificationPermission,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (hasTrustedSsids) {
+                    HorizontalDivider(color = ext.dividerSoft)
+                    BooleanStatusRow(stringResource(R.string.perm_location), permissions.hasLocation)
+                    if (!permissions.hasLocation) {
+                        SingleLineOutlinedButton(
+                            text = stringResource(R.string.btn_enable_location_for_ssid),
+                            onClick = onRequestLocationPermission,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
             }
         }
 
@@ -302,8 +340,8 @@ fun DeviceOwnerTab(
             }
         }
 
-        // Provisioning instructions when not Device Owner
-        if (!deviceOwnerStatus.isDeviceOwner) {
+        // Provisioning instructions when not Device Owner (deviceOwner flavor only)
+        if (isDeviceOwnerFlavor && !deviceOwnerStatus.isDeviceOwner) {
             SectionCard(
                 title = stringResource(R.string.section_provisioning),
                 icon = Icons.Default.QrCode2

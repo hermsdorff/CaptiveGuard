@@ -15,6 +15,7 @@ import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -24,11 +25,11 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -46,6 +47,7 @@ import com.captiveguard.vpn.data.CachedAppRating
 import com.captiveguard.vpn.data.CaptiveGuardSettings
 import com.captiveguard.vpn.data.EventLogEntry
 import com.captiveguard.vpn.data.RuntimeStatus
+import com.captiveguard.vpn.data.SensitivePermission
 import com.captiveguard.vpn.ui.components.AdminPinDialog
 import com.captiveguard.vpn.ui.components.StatusPill
 import com.captiveguard.vpn.ui.tabs.AppGuardTab
@@ -55,9 +57,17 @@ import com.captiveguard.vpn.ui.tabs.GuardPermissionsState
 import com.captiveguard.vpn.ui.tabs.StatusTab
 import com.captiveguard.vpn.ui.theme.CaptiveGuardThemeTokens
 
+private enum class MainTab {
+    STATUS,
+    CONFIG,
+    APP_GUARD,
+    ADMIN
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CaptiveGuardScreen(
+    isDeviceOwnerFlavor: Boolean,
     settings: CaptiveGuardSettings,
     status: RuntimeStatus,
     ratings: Map<String, CachedAppRating>,
@@ -90,10 +100,19 @@ fun CaptiveGuardScreen(
     onRequestNotificationPermission: () -> Unit,
     onRequestBatteryOptimizationExemption: () -> Unit
 ) {
-    var selectedTab by remember { mutableIntStateOf(0) }
+    val tabs = remember(isDeviceOwnerFlavor) {
+        if (isDeviceOwnerFlavor) {
+            listOf(MainTab.STATUS, MainTab.CONFIG, MainTab.APP_GUARD, MainTab.ADMIN)
+        } else {
+            listOf(MainTab.STATUS, MainTab.CONFIG, MainTab.ADMIN)
+        }
+    }
+    var selectedTab by remember { mutableStateOf(MainTab.STATUS) }
+    val activeTab = if (selectedTab in tabs) selectedTab else MainTab.STATUS
     var isAdminUnlocked by remember { mutableStateOf(false) }
     var showPinDialog by remember { mutableStateOf(false) }
     var pinError by remember { mutableStateOf<String?>(null) }
+    var pendingRationale by remember { mutableStateOf<SensitivePermission?>(null) }
     val wrongPinMsg = stringResource(R.string.hint_pin_wrong)
     val ext = CaptiveGuardThemeTokens.colors
 
@@ -176,62 +195,28 @@ fun CaptiveGuardScreen(
                     unselectedTextColor = ext.mutedText
                 )
                 NavigationBar(containerColor = ext.navBarSurface, tonalElevation = 0.dp) {
-                    NavigationBarItem(
-                        selected = selectedTab == 0,
-                        onClick = { selectedTab = 0 },
-                        colors = navItemColors,
-                        icon = { Icon(Icons.Default.Shield, contentDescription = null) },
-                        label = {
-                            Text(
-                                stringResource(R.string.tab_status),
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                    tabs.forEach { tab ->
+                        val (icon, labelRes) = when (tab) {
+                            MainTab.STATUS -> Icons.Default.Shield to R.string.tab_status
+                            MainTab.CONFIG -> Icons.Default.Settings to R.string.tab_config
+                            MainTab.APP_GUARD -> Icons.Default.Security to R.string.tab_app_guard
+                            MainTab.ADMIN -> Icons.Default.AdminPanelSettings to R.string.tab_device_owner
                         }
-                    )
-                    NavigationBarItem(
-                        selected = selectedTab == 1,
-                        onClick = { selectedTab = 1 },
-                        colors = navItemColors,
-                        icon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                        label = {
-                            Text(
-                                stringResource(R.string.tab_config),
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    )
-                    NavigationBarItem(
-                        selected = selectedTab == 2,
-                        onClick = { selectedTab = 2 },
-                        colors = navItemColors,
-                        icon = { Icon(Icons.Default.Security, contentDescription = null) },
-                        label = {
-                            Text(
-                                stringResource(R.string.tab_app_guard),
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    )
-                    NavigationBarItem(
-                        selected = selectedTab == 3,
-                        onClick = { selectedTab = 3 },
-                        colors = navItemColors,
-                        icon = { Icon(Icons.Default.AdminPanelSettings, contentDescription = null) },
-                        label = {
-                            Text(
-                                stringResource(R.string.tab_device_owner),
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    )
+                        NavigationBarItem(
+                            selected = activeTab == tab,
+                            onClick = { selectedTab = tab },
+                            colors = navItemColors,
+                            icon = { Icon(icon, contentDescription = null) },
+                            label = {
+                                Text(
+                                    stringResource(labelRes),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -241,8 +226,8 @@ fun CaptiveGuardScreen(
                 .fillMaxSize()
                 .padding(paddingValues)
         ) {
-            when (selectedTab) {
-                0 -> StatusTab(
+            when (activeTab) {
+                MainTab.STATUS -> StatusTab(
                     status = status,
                     hasWireGuardConfig = settings.wireGuardConfigRaw.isNotBlank(),
                     onConnectClick = onConnectClick,
@@ -250,19 +235,24 @@ fun CaptiveGuardScreen(
                     onIdentifyAccountClick = onIdentifyAccountClick,
                     onSyncCloudClick = onSyncCloudClick
                 )
-                1 -> ConfigTab(
+                MainTab.CONFIG -> ConfigTab(
+                    isDeviceOwnerFlavor = isDeviceOwnerFlavor,
                     settings = settings,
                     currentSsid = status.networkSnapshot.ssid,
                     isPolicyReadOnly = status.isPolicyReadOnly,
                     isAdminUnlocked = isAdminUnlocked,
                     hasAdminPin = hasAdminPin,
                     hasManagedRestrictions = hasManagedRestrictions,
+                    hasLocationPermission = permissions.hasLocation,
                     validateConfig = validateConfig,
                     onRequestUnlock = { pinError = null; showPinDialog = true },
                     onLock = { isAdminUnlocked = false },
-                    onSaveSettings = onSaveSettings
+                    onSaveSettings = onSaveSettings,
+                    onRequestLocationPermission = {
+                        pendingRationale = SensitivePermission.LOCATION_FOR_SSID
+                    }
                 )
-                2 -> AppGuardTab(
+                MainTab.APP_GUARD -> AppGuardTab(
                     settings = settings,
                     ratings = ratings,
                     isScanning = status.isScanningApps,
@@ -277,14 +267,27 @@ fun CaptiveGuardScreen(
                     onScanNow = onScanNow,
                     onUninstallApp = onUninstallApp,
                     onUninstallAllBlocked = onUninstallAllBlocked,
-                    onOpenUsageAccessSettings = onOpenUsageAccessSettings,
-                    onOpenAccessibilitySettings = onOpenAccessibilitySettings,
-                    onRequestLocationPermission = onRequestLocationPermission,
-                    onRequestNotificationPermission = onRequestNotificationPermission,
-                    onRequestBatteryOptimizationExemption = onRequestBatteryOptimizationExemption
+                    onOpenUsageAccessSettings = {
+                        pendingRationale = SensitivePermission.USAGE_STATS
+                    },
+                    onOpenAccessibilitySettings = {
+                        pendingRationale = SensitivePermission.ACCESSIBILITY
+                    },
+                    onRequestLocationPermission = {
+                        pendingRationale = SensitivePermission.LOCATION_FOR_SSID
+                    },
+                    onRequestNotificationPermission = {
+                        pendingRationale = SensitivePermission.NOTIFICATIONS
+                    },
+                    onRequestBatteryOptimizationExemption = {
+                        pendingRationale = SensitivePermission.BATTERY_OPTIMIZATION
+                    }
                 )
-                3 -> DeviceOwnerTab(
+                MainTab.ADMIN -> DeviceOwnerTab(
+                    isDeviceOwnerFlavor = isDeviceOwnerFlavor,
                     deviceOwnerStatus = status.deviceOwnerStatus,
+                    permissions = permissions,
+                    hasTrustedSsids = settings.trustedSsids.isNotEmpty(),
                     adbCommand = adbCommand,
                     isPolicyReadOnly = status.isPolicyReadOnly,
                     canSelfDeprovision = status.canSelfDeprovision,
@@ -296,6 +299,12 @@ fun CaptiveGuardScreen(
                     onReapplyPolicies = onReapplyPolicies,
                     onSelfDeprovision = onSelfDeprovision,
                     onSaveCloudPairing = onSaveCloudPairing,
+                    onRequestLocationPermission = {
+                        pendingRationale = SensitivePermission.LOCATION_FOR_SSID
+                    },
+                    onRequestNotificationPermission = {
+                        pendingRationale = SensitivePermission.NOTIFICATIONS
+                    },
                     onSetAdminPin = {
                         onSetAdminPin(it)
                         isAdminUnlocked = true
@@ -309,6 +318,47 @@ fun CaptiveGuardScreen(
                 )
             }
         }
+    }
+
+    pendingRationale?.let { perm ->
+        val (titleRes, bodyRes) = when (perm) {
+            SensitivePermission.LOCATION_FOR_SSID ->
+                R.string.rationale_location_title to R.string.rationale_location_body
+            SensitivePermission.NOTIFICATIONS ->
+                R.string.rationale_notifications_title to R.string.rationale_notifications_body
+            SensitivePermission.USAGE_STATS ->
+                R.string.rationale_usage_stats_title to R.string.rationale_usage_stats_body
+            SensitivePermission.ACCESSIBILITY ->
+                R.string.rationale_accessibility_title to R.string.rationale_accessibility_body
+            SensitivePermission.BATTERY_OPTIMIZATION ->
+                R.string.rationale_battery_title to R.string.rationale_battery_body
+        }
+        AlertDialog(
+            onDismissRequest = { pendingRationale = null },
+            title = { Text(stringResource(titleRes)) },
+            text = { Text(stringResource(bodyRes)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingRationale = null
+                        when (perm) {
+                            SensitivePermission.LOCATION_FOR_SSID -> onRequestLocationPermission()
+                            SensitivePermission.NOTIFICATIONS -> onRequestNotificationPermission()
+                            SensitivePermission.USAGE_STATS -> onOpenUsageAccessSettings()
+                            SensitivePermission.ACCESSIBILITY -> onOpenAccessibilitySettings()
+                            SensitivePermission.BATTERY_OPTIMIZATION -> onRequestBatteryOptimizationExemption()
+                        }
+                    }
+                ) {
+                    Text(stringResource(R.string.btn_continue))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRationale = null }) {
+                    Text(stringResource(R.string.btn_cancel))
+                }
+            }
+        )
     }
 
     if (showPinDialog) {

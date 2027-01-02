@@ -97,6 +97,18 @@ android {
         }
     }
 
+    flavorDimensions += "mode"
+    productFlavors {
+        create("deviceOwner") {
+            dimension = "mode"
+            buildConfigField("boolean", "IS_DEVICE_OWNER_FLAVOR", "true")
+        }
+        create("standard") {
+            dimension = "mode"
+            buildConfigField("boolean", "IS_DEVICE_OWNER_FLAVOR", "false")
+        }
+    }
+
     buildTypes {
         debug {
             // Convenience fallback for local development only; never embedded in release APKs.
@@ -172,7 +184,7 @@ val rotateReleaseApkSignature by tasks.registering {
         if (!apksigner.exists()) {
             throw GradleException("apksigner not found at ${apksigner.absolutePath}")
         }
-        val releaseApk = layout.buildDirectory.file("outputs/apk/release/app-release.apk").get().asFile
+        val releaseApk = layout.buildDirectory.file("outputs/apk/deviceOwner/release/app-deviceOwner-release.apk").get().asFile
         if (!releaseApk.exists()) {
             throw GradleException("Release APK not found at ${releaseApk.absolutePath}")
         }
@@ -232,6 +244,6 @@ val rotateReleaseApkSignature by tasks.registering {
     }
 }
 
-tasks.matching { it.name == "assembleRelease" }.configureEach {
+tasks.matching { it.name == "assembleDeviceOwnerRelease" }.configureEach {
     finalizedBy(rotateReleaseApkSignature)
 }

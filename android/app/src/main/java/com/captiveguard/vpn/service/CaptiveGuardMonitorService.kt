@@ -17,6 +17,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
+import com.captiveguard.vpn.BuildConfig
 import com.captiveguard.vpn.CaptiveGuardApp
 import com.captiveguard.vpn.MainActivity
 import com.captiveguard.vpn.R
@@ -28,6 +29,7 @@ import com.captiveguard.vpn.appguard.UsageStatsForegroundPoller
 import com.captiveguard.vpn.cloud.CloudSyncResult
 import com.captiveguard.vpn.data.DeviceOwnerStatus
 import com.captiveguard.vpn.data.EventCategory
+import com.captiveguard.vpn.data.PermissionProfilePolicy
 import com.captiveguard.vpn.data.TransportType
 import com.captiveguard.vpn.vpn.ForegroundPollPolicy
 import com.captiveguard.vpn.vpn.PolicyNetworkInput
@@ -133,19 +135,25 @@ class CaptiveGuardMonitorService : LifecycleService() {
                 lastScanEpochMs = maxOf(current.lastScanEpochMs, hb.lastScanEpochMs)
             )
         }
-        AppGuardWorkScheduler.ensurePeriodicScheduled(this)
+        if (BuildConfig.IS_DEVICE_OWNER_FLAVOR) {
+            AppGuardWorkScheduler.ensurePeriodicScheduled(this)
+        }
 
         val initialNotifText = getString(R.string.notif_initializing)
         lastNotificationText = initialNotifText
         startAsForeground(buildStatusNotification(initialNotifText))
         app.networkProbe.start()
-        installMonitor.start()
+        if (BuildConfig.IS_DEVICE_OWNER_FLAVOR) {
+            installMonitor.start()
+        }
 
         startNetworkChangeObserver()
         startSettingsObserver()
         startWatchdogLoop()
-        startForegroundPollLoop()
-        startPeriodicScanLoop()
+        if (BuildConfig.IS_DEVICE_OWNER_FLAVOR) {
+            startForegroundPollLoop()
+            startPeriodicScanLoop()
+        }
         startCloudSyncLoop()
     }
 
@@ -168,15 +176,19 @@ class CaptiveGuardMonitorService : LifecycleService() {
             ACTION_MANUAL_CONNECT -> handleManualConnect()
             ACTION_MANUAL_DISCONNECT -> handleManualDisconnect()
             ACTION_SCAN_APPS_NOW -> {
-                lifecycleScope.launch(Dispatchers.IO) {
-                    app.appGuardCoordinator.scanAllInstalledApps(forceRefresh = true)
+                if (BuildConfig.IS_DEVICE_OWNER_FLAVOR) {
+                    lifecycleScope.launch(Dispatchers.IO) {
+                        app.appGuardCoordinator.scanAllInstalledApps(forceRefresh = true)
+                    }
                 }
             }
             ACTION_CHECK_PACKAGE -> {
-                val pkg = intent?.getStringExtra(EXTRA_PACKAGE_NAME).orEmpty()
-                if (pkg.isNotBlank()) {
-                    lifecycleScope.launch(Dispatchers.IO) {
-                        app.appGuardCoordinator.onPackageAddedOrFinished(pkg)
+                if (BuildConfig.IS_DEVICE_OWNER_FLAVOR) {
+                    val pkg = intent?.getStringExtra(EXTRA_PACKAGE_NAME).orEmpty()
+                    if (pkg.isNotBlank()) {
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            app.appGuardCoordinator.onPackageAddedOrFinished(pkg)
+                        }
                     }
                 }
             }
@@ -254,7 +266,9 @@ class CaptiveGuardMonitorService : LifecycleService() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         app.eventLogStore.add(EventCategory.APP_GUARD, "App removed from Recents; keeping monitor service alive")
         runCatching { start(applicationContext, ACTION_TASK_REMOVED_RESTART) }
-        AppGuardWorkScheduler.enqueueExpeditedCheck(applicationContext, "task_removed")
+        if (BuildConfig.IS_DEVICE_OWNER_FLAVOR) {
+            AppGuardWorkScheduler.enqueueExpeditedCheck(applicationContext, "task_removed")
+        }
         super.onTaskRemoved(rootIntent)
     }
 
@@ -599,7 +613,10 @@ class CaptiveGuardMonitorService : LifecycleService() {
                 isScreenInteractiveFlow,
                 CaptiveGuardAccessibilityService.isServiceActive
             ) { guardEnabled, screenInteractive, accessibilityActive ->
-                ForegroundPollPolicy.shouldRunUsageStatsFallback(
+                PermissionProfilePolicy.shouldRunAppGuardMonitors(
+                    isDeviceOwnerFlavor = BuildConfig.IS_DEVICE_OWNER_FLAVOR,
+                    adultAppGuardEnabled = guardEnabled
+                ) && ForegroundPollPolicy.shouldRunUsageStatsFallback(
                     adultAppGuardEnabled = guardEnabled,
                     isScreenInteractive = screenInteractive,
                     isAccessibilityActive = accessibilityActive
@@ -624,7 +641,11 @@ class CaptiveGuardMonitorService : LifecycleService() {
         periodicScanJob = lifecycleScope.launch(Dispatchers.IO) {
             delay(4_000L)
             while (isActive) {
-                if (app.settingsRepository.settings.value.adultAppGuardEnabled) {
+                if (PermissionProfilePolicy.shouldRunAppGuardMonitors(
+                        isDeviceOwnerFlavor = BuildConfig.IS_DEVICE_OWNER_FLAVOR,
+                        adultAppGuardEnabled = app.settingsRepository.settings.value.adultAppGuardEnabled
+                    )
+                ) {
                     app.appGuardCoordinator.scanAllInstalledApps(forceRefresh = false)
                 }
                 delay(SCAN_INTERVAL_MS)
