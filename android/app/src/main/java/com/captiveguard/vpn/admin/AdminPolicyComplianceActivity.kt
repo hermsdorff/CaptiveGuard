@@ -19,11 +19,13 @@ class AdminPolicyComplianceActivity : Activity() {
             return
         }
 
-        ProvisioningBootstrap.completeProvisioning(
-            context = this,
-            intent = intent,
-            source = "ADMIN_POLICY_COMPLIANCE"
-        )
+        runCatching {
+            ProvisioningBootstrap.completeProvisioning(
+                context = this,
+                intent = intent,
+                source = "ADMIN_POLICY_COMPLIANCE"
+            )
+        }
         setResult(RESULT_OK, Intent())
         finish()
     }

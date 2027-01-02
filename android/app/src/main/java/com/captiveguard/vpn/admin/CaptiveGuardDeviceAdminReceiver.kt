@@ -13,12 +13,16 @@ class CaptiveGuardDeviceAdminReceiver : DeviceAdminReceiver() {
     override fun onEnabled(context: Context, intent: Intent) {
         super.onEnabled(context, intent)
         val app = context.applicationContext as? CaptiveGuardApp ?: return
-        app.eventLogStore.add(EventCategory.DEVICE_OWNER, "Device Admin enabled")
-        app.deviceOwnerController.applyBaselinePolicies(
-            app.settingsRepository.settings.value,
-            hasSyncedAccount = app.settingsRepository.hasSyncedCloudConfig()
-        )
-        CaptiveGuardMonitorService.start(context)
+        runCatching {
+            app.eventLogStore.add(EventCategory.DEVICE_OWNER, "Device Admin enabled")
+            app.deviceOwnerController.applyBaselinePolicies(
+                app.settingsRepository.settings.value,
+                hasSyncedAccount = app.settingsRepository.hasSyncedCloudConfig()
+            )
+            if (ProvisioningBootstrap.isDeviceProvisioned(context)) {
+                runCatching { CaptiveGuardMonitorService.start(context) }
+            }
+        }
     }
 
     override fun onProfileProvisioningComplete(context: Context, intent: Intent) {

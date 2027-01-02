@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.PersistableBundle
+import android.provider.Settings
 import com.captiveguard.vpn.CaptiveGuardApp
 import com.captiveguard.vpn.data.EventCategory
 import com.captiveguard.vpn.service.CaptiveGuardMonitorService
@@ -60,6 +61,10 @@ object ProvisioningBootstrap {
         return map
     }
 
+    fun isDeviceProvisioned(context: Context): Boolean = runCatching {
+        Settings.Global.getInt(context.contentResolver, Settings.Global.DEVICE_PROVISIONED, 0) != 0
+    }.getOrDefault(false)
+
     /**
      * Shared idempotent provisioning bootstrap called from both `ADMIN_POLICY_COMPLIANCE`
      * (Android 10–17) and `onProfileProvisioningComplete` (legacy fallback).
@@ -70,41 +75,45 @@ object ProvisioningBootstrap {
      */
     fun completeProvisioning(context: Context, intent: Intent?, source: String) {
         val app = context.applicationContext as? CaptiveGuardApp ?: return
-        val rawBundle = extractAdminExtrasBundle(intent)
-        val parsed = ProvisioningExtrasParser.parse(bundleToMap(rawBundle))
+        runCatching {
+            val rawBundle = extractAdminExtrasBundle(intent)
+            val parsed = ProvisioningExtrasParser.parse(bundleToMap(rawBundle))
 
-        if (parsed.ignoredSecretKeys.isNotEmpty()) {
+            if (parsed.ignoredSecretKeys.isNotEmpty()) {
+                app.eventLogStore.add(
+                    EventCategory.DEVICE_OWNER,
+                    "Ignored forbidden secret key(s) in QR provisioning extras: ${parsed.ignoredSecretKeys.joinToString(", ")}"
+                )
+            }
+
+            val settings = if (parsed.hasAnySetting) {
+                app.settingsRepository.updateSettings { current -> parsed.applyTo(current) }
+            } else {
+                app.settingsRepository.settings.value
+            }
+
+            val hasSyncedAccount = app.settingsRepository.hasSyncedCloudConfig()
             app.eventLogStore.add(
                 EventCategory.DEVICE_OWNER,
-                "Ignored forbidden secret key(s) in QR provisioning extras: ${parsed.ignoredSecretKeys.joinToString(", ")}"
+                "Provisioning bootstrap executed via $source (hasSyncedAccount=$hasSyncedAccount)"
             )
+
+            if (app.deviceOwnerController.isDeviceOwner()) {
+                app.deviceOwnerController.applyBaselinePolicies(
+                    settings = settings,
+                    hasSyncedAccount = hasSyncedAccount
+                )
+                // Keep lockdown disabled until a valid WireGuard configuration is synced.
+                val enforceInitialLockdown = ProvisioningPolicyResolver.shouldEnforceKillSwitch(
+                    hasWireGuardConfig = settings.wireGuardConfigRaw.isNotBlank(),
+                    policyWantsKillSwitch = false
+                )
+                app.deviceOwnerController.syncAlwaysOnVpn(lockdownEnabled = enforceInitialLockdown)
+            }
         }
 
-        val settings = if (parsed.hasAnySetting) {
-            app.settingsRepository.updateSettings { current -> parsed.applyTo(current) }
-        } else {
-            app.settingsRepository.settings.value
+        if (isDeviceProvisioned(context)) {
+            runCatching { CaptiveGuardMonitorService.start(context.applicationContext) }
         }
-
-        val hasSyncedAccount = app.settingsRepository.hasSyncedCloudConfig()
-        app.eventLogStore.add(
-            EventCategory.DEVICE_OWNER,
-            "Provisioning bootstrap executed via $source (hasSyncedAccount=$hasSyncedAccount)"
-        )
-
-        if (app.deviceOwnerController.isDeviceOwner()) {
-            app.deviceOwnerController.applyBaselinePolicies(
-                settings = settings,
-                hasSyncedAccount = hasSyncedAccount
-            )
-            // Keep lockdown disabled until a valid WireGuard configuration is synced.
-            val enforceInitialLockdown = ProvisioningPolicyResolver.shouldEnforceKillSwitch(
-                hasWireGuardConfig = settings.wireGuardConfigRaw.isNotBlank(),
-                policyWantsKillSwitch = false
-            )
-            app.deviceOwnerController.syncAlwaysOnVpn(lockdownEnabled = enforceInitialLockdown)
-        }
-
-        runCatching { CaptiveGuardMonitorService.start(context.applicationContext) }
     }
 }

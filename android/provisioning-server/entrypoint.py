@@ -51,14 +51,26 @@ def format_size(num_bytes: int) -> str:
     return f"{num_bytes} B"
 
 
-def build_payload(checksum_b64url: str, download_url: str) -> dict[str, Any]:
+def build_payload(
+    checksum_value: str,
+    download_url: str,
+    *,
+    checksum_type: str = "package",
+) -> dict[str, Any]:
     component = os.environ.get("PROVISIONING_COMPONENT", DEFAULT_COMPONENT).strip() or DEFAULT_COMPONENT
     leave_system_apps = env_bool("PROVISIONING_LEAVE_SYSTEM_APPS", True)
+
+    if checksum_type == "signature":
+        checksum_key = "android.app.extra.PROVISIONING_DEVICE_ADMIN_SIGNATURE_CHECKSUM"
+    elif checksum_type == "package":
+        checksum_key = "android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_CHECKSUM"
+    else:
+        raise ValueError(f"Unsupported PROVISIONING_CHECKSUM_TYPE={checksum_type!r} (expected 'package' or 'signature')")
 
     payload: dict[str, Any] = {
         "android.app.extra.PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME": component,
         "android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION": download_url,
-        "android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_CHECKSUM": checksum_b64url,
+        checksum_key: checksum_value,
         "android.app.extra.PROVISIONING_LEAVE_ALL_SYSTEM_APPS_ENABLED": leave_system_apps,
     }
 
@@ -395,7 +407,26 @@ def main() -> int:
 
     download_url = f"{base_url}/app-release.apk"
     checksum_b64url, checksum_hex, apk_size, mtime = compute_hashes(apk_path)
-    payload = build_payload(checksum_b64url, download_url)
+    checksum_type = os.environ.get("PROVISIONING_CHECKSUM_TYPE", "package").strip().lower() or "package"
+    if checksum_type == "signature":
+        sig_checksum = os.environ.get("PROVISIONING_SIGNATURE_CHECKSUM", "").strip()
+        if not sig_checksum:
+            print(
+                "ERROR: PROVISIONING_SIGNATURE_CHECKSUM is required when PROVISIONING_CHECKSUM_TYPE=signature",
+                file=sys.stderr,
+            )
+            return 1
+        selected_checksum = sig_checksum
+    elif checksum_type == "package":
+        selected_checksum = checksum_b64url
+    else:
+        print(
+            f"ERROR: Invalid PROVISIONING_CHECKSUM_TYPE={checksum_type!r} (expected 'package' or 'signature')",
+            file=sys.stderr,
+        )
+        return 1
+
+    payload = build_payload(selected_checksum, download_url, checksum_type=checksum_type)
     compact_json = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
     pretty_json = json.dumps(payload, indent=2, ensure_ascii=False)
 

@@ -29,9 +29,11 @@ class ProvisioningModeActivity : Activity() {
 
         val resultIntent = Intent().apply {
             putExtra(ProvisioningConstants.EXTRA_PROVISIONING_MODE, decision.mode)
-            val sanitizedExtras = ProvisioningBootstrap.sanitizeAdminExtrasBundle(
-                ProvisioningBootstrap.extractAdminExtrasBundle(intent)
-            )
+            val sanitizedExtras = runCatching {
+                ProvisioningBootstrap.sanitizeAdminExtrasBundle(
+                    ProvisioningBootstrap.extractAdminExtrasBundle(intent)
+                )
+            }.getOrNull()
             if (sanitizedExtras != null) {
                 putExtra(ProvisioningConstants.EXTRA_PROVISIONING_ADMIN_EXTRAS_BUNDLE, sanitizedExtras)
             }
